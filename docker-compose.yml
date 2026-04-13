@@ -1,0 +1,13 @@
+version: "3.8"
+
+services:
+  root:
+    build: .
+    container_name: pramaan-root
+    ports:
+      - "26657:26657"
+      - "26656:26656"
+      - "9090:9090"
+    volumes:
+      - ./.pramaand:/app/.pramaand
+    restart: unless-stopped

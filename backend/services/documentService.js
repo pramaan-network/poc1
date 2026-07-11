@@ -68,7 +68,7 @@ exports.registerDocument = async (body) => {
   return new Promise((resolve, reject) => {
     const { id, owner, metadata, type, issuerName } = body;
     const hash = crypto.createHash("sha256").update(JSON.stringify(metadata)).digest("hex");
-    const child = spawn("pramaand", ["tx", "docreg", "register-document", id, hash, owner, body.issuerAddress, type, JSON.stringify(metadata), "--from", issuerName, "--chain-id", "pramaan-edu", "--fees", "1000stake", "--keyring-backend", "file", "--home", HOME, "-y"]);
+    const child = spawn("pramaand", ["tx", "docreg", "register-document", id, hash, owner, body.issuerAddress, type, JSON.stringify(metadata), "--from", issuerName, "--chain-id", "pramaan", "--fees", "1000stake", "--keyring-backend", "file", "--home", HOME, "-y"]);
     
     let output = "";
     child.stdout.on("data", d => output += d.toString());

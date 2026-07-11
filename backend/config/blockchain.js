@@ -1,6 +1,8 @@
+const CONFIG = require("./index");
+
 module.exports = {
-  CHAIN_ID: "pramaan-edu",
-  HOME: "/home/dhaval/edu/.pramaand",
-  KEYRING: "file",
-  FEES: "1000stake",
+  CHAIN_ID: CONFIG.CHAIN_ID,
+  HOME: CONFIG.HOME,
+  KEYRING_BACKEND: CONFIG.KEYRING_BACKEND,
+  FEES: CONFIG.FEES,
 };

@@ -14,8 +14,8 @@ read -p "🌐 Official URL: " AUTH_URL
 
 # ---- FIXED CONFIG ----
 HOME_DIR="/app/.pramaand"
-CHAIN_ID="pramaan-testnet"
-KEYRING="test"
+CHAIN_ID="pramaan"
+KEYRING="file"
 TS=$(date +%s)
 
 # ---- CONSTRUCT METADATA ----

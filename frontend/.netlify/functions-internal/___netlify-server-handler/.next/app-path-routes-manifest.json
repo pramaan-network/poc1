@@ -1,0 +1,19 @@
+{
+  "/_global-error/page": "/_global-error",
+  "/_not-found/page": "/_not-found",
+  "/authority/page": "/authority",
+  "/document/[id]/page": "/document/[id]",
+  "/education/moe-portal/page": "/education/moe-portal",
+  "/education/registrar-console/page": "/education/registrar-console",
+  "/education/student-locker/page": "/education/student-locker",
+  "/education/university-node/page": "/education/university-node",
+  "/education/verifier/page": "/education/verifier",
+  "/explorer/page": "/explorer",
+  "/issuer/page": "/issuer",
+  "/page": "/",
+  "/proposal/[id]/page": "/proposal/[id]",
+  "/root/page": "/root",
+  "/users/page": "/users",
+  "/validator/page": "/validator",
+  "/verifier/page": "/verifier"
+}

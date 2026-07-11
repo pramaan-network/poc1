@@ -125,7 +125,11 @@ async function startScanner() {
       memory.setStats(stats);
 
     } catch (err) {
-      console.error("Scanner error:", err.message);
+console.error("\n========== SCANNER ERROR ==========");
+console.dir(err, { depth: null });
+console.error("Message:", err?.message);
+console.error("Stack:", err?.stack);
+console.error("===================================\n");
     }
 
     // -------------------------------

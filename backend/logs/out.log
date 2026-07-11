@@ -1,0 +1,43 @@
+2026-07-11T21:58:00: 🚀 PRAMAAN SYSTEM INITIALIZING...
+2026-07-11T21:58:00: 🔥 SCANNER STARTED
+2026-07-11T21:58:00: 🚀 INDEXER STARTED
+2026-07-11T21:58:00: 🚀 Pramaan Backend Online: http://localhost:4000
+2026-07-11T21:58:00: ⚡ Starting from: 502
+2026-07-11T21:58:54: 📦 APPLY VALIDATOR OUTPUT:
+2026-07-11T21:58:54:  code: 4
+2026-07-11T21:58:54: codespace: sdk
+2026-07-11T21:58:54: data: ""
+2026-07-11T21:58:54: events: []
+2026-07-11T21:58:54: gas_used: "0"
+2026-07-11T21:58:54: gas_wanted: "0"
+2026-07-11T21:58:54: height: "0"
+2026-07-11T21:58:54: info: ""
+2026-07-11T21:58:54: logs: []
+2026-07-11T21:58:54: raw_log: 'signature verification failed; please verify account number (14) and chain-id
+2026-07-11T21:58:54:   (pramaan): (unable to verify single signer signature): unauthorized'
+2026-07-11T21:58:54: timestamp: ""
+2026-07-11T21:58:54: tx: null
+2026-07-11T21:58:54: txhash: 6A1BA7CCA147D9DBEFD3475D58CFCF94496C64E4000AC64D8211D0B6E0B9A2E8
+2026-07-11T21:58:54: 
+2026-07-11T22:02:35: 🚀 PRAMAAN SYSTEM INITIALIZING...
+2026-07-11T22:02:35: 🔥 SCANNER STARTED
+2026-07-11T22:02:35: 🚀 INDEXER STARTED
+2026-07-11T22:02:35: 🚀 Pramaan Backend Online: http://localhost:4000
+2026-07-11T22:02:36: ⚡ Starting from: 555
+2026-07-11T22:02:58: 📦 APPLY VALIDATOR OUTPUT:
+2026-07-11T22:02:58:  code: 0
+2026-07-11T22:02:58: codespace: ""
+2026-07-11T22:02:58: data: ""
+2026-07-11T22:02:58: events: []
+2026-07-11T22:02:58: gas_used: "0"
+2026-07-11T22:02:58: gas_wanted: "0"
+2026-07-11T22:02:58: height: "0"
+2026-07-11T22:02:58: info: ""
+2026-07-11T22:02:58: logs: []
+2026-07-11T22:02:58: raw_log: ""
+2026-07-11T22:02:58: timestamp: ""
+2026-07-11T22:02:58: tx: null
+2026-07-11T22:02:58: txhash: 55B45E8F5CBC87A14EF78C410B2E169286A11E2D58F5D05717FBC149020F95DE
+2026-07-11T22:02:58: 
+2026-07-11T22:03:02: ✅ Identity Verified for pramaan12hmg4am3n2z54x47dy30nafky4x0vkg64engx6: Authority
+2026-07-11T22:03:02: ✅ Identity Verified for pramaan12hmg4am3n2z54x47dy30nafky4x0vkg64engx6: Authority

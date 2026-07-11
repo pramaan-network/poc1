@@ -2,29 +2,36 @@ module.exports = {
   apps: [
     {
       name: "pramaan-backend",
-      script: "index.js",
 
-      // 🔥 CORE
+      // Application
+      script: "./index.js",
+      cwd: __dirname,
+
+      // Process
       instances: 1,
       exec_mode: "fork",
-
-      // 🔥 AUTO RECOVERY
       autorestart: true,
       watch: false,
-
-      // 🔥 PERFORMANCE
       max_memory_restart: "500M",
 
-      // 🔥 LOGGING
+      // Restart policy
+      min_uptime: "10s",
+      max_restarts: 10,
+      restart_delay: 3000,
+
+      // Logging
+      time: true,
+      merge_logs: true,
       out_file: "./logs/out.log",
       error_file: "./logs/error.log",
       log_date_format: "YYYY-MM-DD HH:mm:ss",
 
-      // 🔥 ENV
+      // Environment
       env: {
         NODE_ENV: "development",
         PORT: 4000
       },
+
       env_production: {
         NODE_ENV: "production",
         PORT: 4000

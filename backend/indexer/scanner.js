@@ -105,7 +105,11 @@ memory.setStats({
       }
 
     } catch (e) {
-      console.log("INDEXER ERROR:", e.message);
+      console.error("\n========== INDEXER ERROR ==========");
+console.dir(e, { depth: null });
+console.error("Message:", e?.message);
+console.error("Stack:", e?.stack);
+console.error("===================================\n");
     }
 
     // ⏱ interval

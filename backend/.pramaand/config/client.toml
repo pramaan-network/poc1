@@ -8,7 +8,7 @@
 # The network chain ID
 chain-id = ""
 # The keyring's backend, where the keys are stored (os|file|kwallet|pass|test|memory)
-keyring-backend = "os"
+keyring-backend = "file"
 # Default key name, if set, defines the default key to use for signing transaction when the --from flag is not specified
 keyring-default-keyname = ""
 # CLI output format (text|json)

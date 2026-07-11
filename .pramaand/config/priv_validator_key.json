@@ -1,11 +1,11 @@
 {
-  "address": "3D4AEF37A2A48096529469760A288F103AD7F48E",
+  "address": "BD321D998FA0D5AF7078C67D858BF1CB3AA144EB",
   "pub_key": {
     "type": "tendermint/PubKeyEd25519",
-    "value": "ZJM+f9trkhsGyp8Vd75ExDsTZ8pvA7/Sp8qKKrJkv8Y="
+    "value": "2g+EbAlMAmhf5N2qKQgH2UE2NsLZ+z5V7oFX4xJpdRQ="
   },
   "priv_key": {
     "type": "tendermint/PrivKeyEd25519",
-    "value": "8RmU25w2+M5Dr+qxcNTtQf10wTBngMDdhhshBDsOldxkkz5/22uSGwbKnxV3vkTEOxNnym8Dv9KnyooqsmS/xg=="
+    "value": "IKL7dlJ1Af25qDWhLUAnPZfq0h7JLnZxYZUIDlDhrrzaD4RsCUwCaF/k3aopCAfZQTY2wtn7PlXugVfjEml1FA=="
   }
 }

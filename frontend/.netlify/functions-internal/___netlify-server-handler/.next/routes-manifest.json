@@ -1,0 +1,152 @@
+{
+  "version": 3,
+  "pages404": true,
+  "appType": "app",
+  "caseSensitive": false,
+  "basePath": "",
+  "redirects": [
+    {
+      "source": "/:path+/",
+      "destination": "/:path+",
+      "internal": true,
+      "priority": true,
+      "statusCode": 308,
+      "regex": "^(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))/$"
+    }
+  ],
+  "headers": [],
+  "onMatchHeaders": [],
+  "rewrites": {
+    "beforeFiles": [],
+    "afterFiles": [],
+    "fallback": []
+  },
+  "dynamicRoutes": [
+    {
+      "page": "/document/[id]",
+      "regex": "^/document/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/document/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/proposal/[id]",
+      "regex": "^/proposal/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/proposal/(?<nxtPid>[^/]+?)(?:/)?$"
+    }
+  ],
+  "staticRoutes": [
+    {
+      "page": "/",
+      "regex": "^/(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/(?:/)?$"
+    },
+    {
+      "page": "/_global-error",
+      "regex": "^/_global\\-error(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_global\\-error(?:/)?$"
+    },
+    {
+      "page": "/_not-found",
+      "regex": "^/_not\\-found(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_not\\-found(?:/)?$"
+    },
+    {
+      "page": "/authority",
+      "regex": "^/authority(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/authority(?:/)?$"
+    },
+    {
+      "page": "/education/moe-portal",
+      "regex": "^/education/moe\\-portal(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/education/moe\\-portal(?:/)?$"
+    },
+    {
+      "page": "/education/registrar-console",
+      "regex": "^/education/registrar\\-console(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/education/registrar\\-console(?:/)?$"
+    },
+    {
+      "page": "/education/student-locker",
+      "regex": "^/education/student\\-locker(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/education/student\\-locker(?:/)?$"
+    },
+    {
+      "page": "/education/university-node",
+      "regex": "^/education/university\\-node(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/education/university\\-node(?:/)?$"
+    },
+    {
+      "page": "/education/verifier",
+      "regex": "^/education/verifier(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/education/verifier(?:/)?$"
+    },
+    {
+      "page": "/explorer",
+      "regex": "^/explorer(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/explorer(?:/)?$"
+    },
+    {
+      "page": "/issuer",
+      "regex": "^/issuer(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/issuer(?:/)?$"
+    },
+    {
+      "page": "/root",
+      "regex": "^/root(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/root(?:/)?$"
+    },
+    {
+      "page": "/users",
+      "regex": "^/users(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/users(?:/)?$"
+    },
+    {
+      "page": "/validator",
+      "regex": "^/validator(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/validator(?:/)?$"
+    },
+    {
+      "page": "/verifier",
+      "regex": "^/verifier(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/verifier(?:/)?$"
+    }
+  ],
+  "dataRoutes": [],
+  "rsc": {
+    "header": "rsc",
+    "varyHeader": "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch",
+    "prefetchHeader": "next-router-prefetch",
+    "didPostponeHeader": "x-nextjs-postponed",
+    "contentTypeHeader": "text/x-component",
+    "suffix": ".rsc",
+    "prefetchSegmentHeader": "next-router-segment-prefetch",
+    "prefetchSegmentSuffix": ".segment.rsc",
+    "prefetchSegmentDirSuffix": ".segments",
+    "clientParamParsing": false,
+    "dynamicRSCPrerender": false
+  },
+  "rewriteHeaders": {
+    "pathHeader": "x-nextjs-rewritten-path",
+    "queryHeader": "x-nextjs-rewritten-query"
+  }
+}

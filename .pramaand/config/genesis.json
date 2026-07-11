@@ -1,8 +1,8 @@
 {
   "app_name": "\u003cappd\u003e",
   "app_version": "",
-  "genesis_time": "2026-04-04T12:31:00.921303185Z",
-  "chain_id": "pramaan-edu",
+  "genesis_time": "2026-07-11T12:47:29.694771536Z",
+  "chain_id": "pramaan",
   "initial_height": 1,
   "app_hash": null,
   "app_state": {
@@ -19,30 +19,23 @@
       "accounts": [
         {
           "@type": "/cosmos.auth.v1beta1.BaseAccount",
-          "address": "pramaan1rzp8nfmjycqakp5cn50p7za7ypyecjel0mc9kq",
+          "address": "pramaan1sqpcnqn6jd94ahntngvgh54wksm8cxfhf7asu7",
           "pub_key": null,
           "account_number": "0",
           "sequence": "0"
         },
         {
           "@type": "/cosmos.auth.v1beta1.BaseAccount",
-          "address": "pramaan1cmmvulqc78pgh74l5xtqj58cesfsvfg9kszr8j",
+          "address": "pramaan1p23a2qkxun0gmwk8nytxr26fmzxphsv4qgvs7y",
           "pub_key": null,
           "account_number": "1",
           "sequence": "0"
         },
         {
           "@type": "/cosmos.auth.v1beta1.BaseAccount",
-          "address": "pramaan1xh7dwu4eawpl9qpsv2039dmlnrzwdlnqx0uu0n",
+          "address": "pramaan1zsnp20cr6km895dp3c94n65gxd4qwklkuyurm2",
           "pub_key": null,
           "account_number": "2",
-          "sequence": "0"
-        },
-        {
-          "@type": "/cosmos.auth.v1beta1.BaseAccount",
-          "address": "pramaan1uh9dzcagjyqum0gsdpgna3hpkgcwqga7hvhk06",
-          "pub_key": null,
-          "account_number": "3",
           "sequence": "0"
         }
       ]
@@ -51,7 +44,7 @@
       "params": {},
       "authorities": [
         {
-          "address": "pramaan1cmmvulqc78pgh74l5xtqj58cesfsvfg9kszr8j",
+          "address": "pramaan1zsnp20cr6km895dp3c94n65gxd4qwklkuyurm2",
           "role": "ROOT"
         }
       ]
@@ -66,38 +59,29 @@
       },
       "balances": [
         {
-          "address": "pramaan1rzp8nfmjycqakp5cn50p7za7ypyecjel0mc9kq",
+          "address": "pramaan1p23a2qkxun0gmwk8nytxr26fmzxphsv4qgvs7y",
           "coins": [
             {
               "denom": "stake",
-              "amount": "100000000"
+              "amount": "1000000000"
             }
           ]
         },
         {
-          "address": "pramaan1xh7dwu4eawpl9qpsv2039dmlnrzwdlnqx0uu0n",
+          "address": "pramaan1zsnp20cr6km895dp3c94n65gxd4qwklkuyurm2",
           "coins": [
             {
               "denom": "stake",
-              "amount": "100000000"
+              "amount": "1000000000"
             }
           ]
         },
         {
-          "address": "pramaan1cmmvulqc78pgh74l5xtqj58cesfsvfg9kszr8j",
+          "address": "pramaan1sqpcnqn6jd94ahntngvgh54wksm8cxfhf7asu7",
           "coins": [
             {
               "denom": "stake",
-              "amount": "100000000"
-            }
-          ]
-        },
-        {
-          "address": "pramaan1uh9dzcagjyqum0gsdpgna3hpkgcwqga7hvhk06",
-          "coins": [
-            {
-              "denom": "stake",
-              "amount": "100000000"
+              "amount": "1000000000"
             }
           ]
         }
@@ -105,7 +89,7 @@
       "supply": [
         {
           "denom": "stake",
-          "amount": "400000000"
+          "amount": "3000000000"
         }
       ],
       "denom_metadata": [],
@@ -136,7 +120,8 @@
       "validator_slash_events": []
     },
     "docreg": {
-      "params": {}
+      "params": {},
+      "documents": []
     },
     "epochs": {
       "epochs": [
@@ -192,7 +177,7 @@
               {
                 "@type": "/cosmos.staking.v1beta1.MsgCreateValidator",
                 "description": {
-                  "moniker": "bootstrap-node",
+                  "moniker": "pramaan-root",
                   "identity": "",
                   "website": "",
                   "security_contact": "",
@@ -205,18 +190,18 @@
                 },
                 "min_self_delegation": "1",
                 "delegator_address": "",
-                "validator_address": "pramaanvaloper1rzp8nfmjycqakp5cn50p7za7ypyecjel7gu0dt",
+                "validator_address": "pramaanvaloper1sqpcnqn6jd94ahntngvgh54wksm8cxfhcde684",
                 "pubkey": {
                   "@type": "/cosmos.crypto.ed25519.PubKey",
-                  "key": "ZJM+f9trkhsGyp8Vd75ExDsTZ8pvA7/Sp8qKKrJkv8Y="
+                  "key": "2g+EbAlMAmhf5N2qKQgH2UE2NsLZ+z5V7oFX4xJpdRQ="
                 },
                 "value": {
                   "denom": "stake",
-                  "amount": "1000000"
+                  "amount": "100000000"
                 }
               }
             ],
-            "memo": "26c0b57bd7afd896784b4c115e565663899cd10c@172.20.9.52:26656",
+            "memo": "167843bd8bb9d9c74383d4c490543546969deb21@172.20.9.52:26656",
             "timeout_height": "0",
             "unordered": false,
             "timeout_timestamp": null,
@@ -228,7 +213,7 @@
               {
                 "public_key": {
                   "@type": "/cosmos.crypto.secp256k1.PubKey",
-                  "key": "Aqj5Z4d8EdzDgM1+tRH1olYl3kHkRCLjRmhbsHQ97KI8"
+                  "key": "Azo+aLlG43qRm6kD45+QtF4NF3EYTcSgpvyJ+YEQ09R2"
                 },
                 "mode_info": {
                   "single": {
@@ -247,7 +232,7 @@
             "tip": null
           },
           "signatures": [
-            "850909CPU50e+M7E9GQMRFwBA2tjWz2Sod/ZKLbh4q167R+cHkJbk7HMZskli5AT4ytby/9U4iH9o1Vv3Zcq3g=="
+            "y+MMtqn0JScMrOvsH1aCmemq1V3wxZjEbu+Ti+yq8EB1kBEjlJAiqL1CD8drYIXgfjKplBxTS4XIM3xNtb37fA=="
           ]
         }
       ]
@@ -364,7 +349,8 @@
       }
     },
     "issuer": {
-      "params": {}
+      "params": {},
+      "issuers": []
     },
     "mint": {
       "minter": {
@@ -430,7 +416,9 @@
     },
     "upgrade": {},
     "validatorreg": {
-      "params": {}
+      "params": {},
+      "validators": [],
+      "proposals": []
     },
     "vesting": {}
   },

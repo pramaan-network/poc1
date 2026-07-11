@@ -7,6 +7,9 @@
 
 .pramaand/data/
 pramaand
+./pramaand
+.pramaand/keyring-test/
+.pramaand/keyring-files/
 
 # Environment variables (CRITICAL)
 .env

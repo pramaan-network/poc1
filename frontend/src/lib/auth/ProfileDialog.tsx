@@ -16,8 +16,7 @@ import { passwordScore, passwordValid } from "./validation";
 interface AccountView {
   username: string;
   role: string;
-  accountId: string;
-  accountRef: string;
+  pramaanId: string;
   profile: Record<string, string>;
   status: string;
   recoveryStatus: string;
@@ -132,13 +131,12 @@ function ProfileTab({
     <>
       <SectionLabel>Account details</SectionLabel>
       <div className="un-readgrid">
+        <ReadItem label="PRAMAAN ID" value={account.pramaanId} mono span />
         <ReadItem label="Username" value={account.username} />
         <ReadItem label="Role" value={account.role} />
-        <ReadItem label="PRAMAAN Account ID" value={account.accountId} mono />
         <ReadItem label="Account status" value={account.status} badge />
         <ReadItem label="Created" value={fmt(account.createdAt)} />
         <ReadItem label="Last login" value={fmt(account.lastLoginAt)} />
-        <ReadItem label="Account identifier" value={account.accountRef} mono span />
         <ReadItem label="Recovery status" value={account.recoveryStatus} badge />
       </div>
 

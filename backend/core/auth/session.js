@@ -34,6 +34,7 @@ function create(account, password, { remember = false } = {}) {
     token,
     username: account.username,
     role: account.role,
+    pramaanId: account.pramaanId,
     walletId: account.walletId,
     keyName: account.keyName,
     keyringDir: account.keyringDir,
@@ -52,14 +53,30 @@ function create(account, password, { remember = false } = {}) {
 // Resolve a token to a live session, enforcing expiry + idle timeout and
 // refreshing lastActivity. Returns null for missing/expired sessions (which are
 // removed as a side effect).
-function get(token) {
+function get(token, _debug) {
   const s = token && sessions.get(token);
-  if (!s) return null;
-  if (isExpired(s)) {
-    sessions.delete(token);
+  if (_debug) {
+    console.log("🔍 [session.get DEBUG] token param:", token);
+    console.log("🔍 [session.get DEBUG] sessions.has(token):", token ? sessions.has(token) : "n/a (no token)");
+    console.log("🔍 [session.get DEBUG] total live sessions in store:", sessions.size);
+  }
+  if (!s) {
+    if (_debug) console.log("🔍 [session.get DEBUG] no matching session for token -> returning null at: session.js get() `if (!s)` branch");
     return null;
   }
-  s.lastActivity = Date.now();
+  const now = Date.now();
+  if (_debug) {
+    console.log("🔍 [session.get DEBUG] found session for username:", s.username);
+    console.log("🔍 [session.get DEBUG] now:", now, "expiresAt:", s.expiresAt, "expired-by-absolute-ttl:", now > s.expiresAt);
+    console.log("🔍 [session.get DEBUG] lastActivity:", s.lastActivity, "idleMs:", now - s.lastActivity, "idleLimitMs:", CONFIG.SESSION_IDLE_MS, "expired-by-idle:", now - s.lastActivity > CONFIG.SESSION_IDLE_MS);
+  }
+  if (isExpired(s, now)) {
+    sessions.delete(token);
+    if (_debug) console.log("🔍 [session.get DEBUG] session expired (absolute TTL or idle) -> deleted + returning null at: session.js get() `if (isExpired(s))` branch");
+    return null;
+  }
+  s.lastActivity = now;
+  if (_debug) console.log("🔍 [session.get DEBUG] session valid -> returning live session");
   return s;
 }
 
@@ -90,10 +107,12 @@ function startSweeper() {
   if (sweepTimer.unref) sweepTimer.unref();
 }
 
-// Public projection — safe to serialize to the client. Excludes the password
-// and raw keyring internals; exposes `accountRef` (the address) purely so a
-// portal can correlate its own on-chain records, and non-sensitive session
-// timing so the UI can show/countdown the session.
+// Public projection — safe to serialize to the client. Excludes the password,
+// walletId and keyName; exposes the public `pramaanId` identity plus
+// non-sensitive session timing. `address` is included ONLY so the client can
+// correlate itself against on-chain query results it already receives from
+// unrelated public endpoints (e.g. /validators, /proposals) — it must never
+// be labeled or displayed to the user as an identity (use `pramaanId` for that).
 function publicView(session) {
   if (!session) return null;
   return {
@@ -101,7 +120,8 @@ function publicView(session) {
     username: session.username,
     role: session.role,
     profile: session.profile,
-    accountRef: session.address,
+    pramaanId: session.pramaanId,
+    address: session.address,
     remember: session.remember,
     issuedAt: session.issuedAt,
     expiresAt: session.expiresAt,

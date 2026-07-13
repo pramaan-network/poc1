@@ -75,10 +75,10 @@ export default function UserPage() {
 
   useEffect(() => {
     if (!session) return;
-    fetch(`${API_URL}/users/documents/${session.accountRef}`)
+    fetch(`${API_URL}/users/documents/${session.address}`)
       .then(r => r.json())
       .then(d => setDocuments(d.documents || []));
-    fetch(`${API_URL}/users/previously-owned/${session.accountRef}`)
+    fetch(`${API_URL}/users/previously-owned/${session.address}`)
       .then(r => r.json())
       .then(d => setPreviousDocs(d.documents || []));
   }, [session]);
@@ -89,7 +89,7 @@ export default function UserPage() {
     const fetchRequests = async () => {
       try {
         const res = await fetch(
-          `${API_URL}/verification/pending/${session.accountRef}`
+          `${API_URL}/verification/pending/${session.address}`
         );
         const data = await res.json();
         setPendingRequests(data.requests || []);
@@ -145,7 +145,7 @@ export default function UserPage() {
   useEffect(() => {
     if (!session) return;
 
-    fetch(`${API_URL}/verification/history/${session.accountRef}`)
+    fetch(`${API_URL}/verification/history/${session.address}`)
       .then(r => r.json())
       .then(d => setHistory(d.history || []));
   }, [session]);
@@ -208,7 +208,7 @@ export default function UserPage() {
       }
 
       // 🔒 ownership check
-      if (request.owner !== session.accountRef) {
+      if (request.owner !== session.address) {
         alert("❌ You are not the owner");
         return;
       }
@@ -226,7 +226,7 @@ export default function UserPage() {
         },
         body: JSON.stringify({
           nonce: request.nonce,
-          owner: session.accountRef,
+          owner: session.address,
           note: verificationNote,
           token: session.token,
           docId: request.docId,
@@ -291,7 +291,7 @@ export default function UserPage() {
               </div>
               <div>
                 <p style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>My Documents</p>
-                <p style={{ fontSize: 11, color: "#64748B", margin: 0, fontFamily: "monospace" }}>{session.accountRef.slice(0, 30)}...</p>
+                <p style={{ fontSize: 11, color: "#64748B", margin: 0, fontFamily: "monospace" }}>{session.pramaanId}</p>
               </div>
             </div>
 

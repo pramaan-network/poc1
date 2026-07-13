@@ -14,3 +14,7 @@ exports.activate = async (req, res) => {
 exports.addIssuer = async (req, res) => {
   res.json(await service.addIssuer(req.body));
 };
+
+exports.lookupIssuer = async (req, res) => {
+  res.json(await service.lookupIssuer({ pramaanId: req.params.pramaanId }));
+};

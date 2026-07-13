@@ -17,6 +17,7 @@ router.post("/auth/reset-password", asyncHandler(controller.resetPassword));
 // Session-protected endpoints (401 on missing/expired/idle session):
 router.post("/auth/logout", requireAuth, asyncHandler(controller.logout));
 router.get("/auth/me", requireAuth, asyncHandler(controller.me));
+router.get("/auth/lookup/:pramaanId", requireAuth, asyncHandler(controller.lookupByPramaanId));
 router.patch("/auth/profile", requireAuth, asyncHandler(controller.updateProfile));
 router.post("/auth/change-password", requireAuth, asyncHandler(controller.changePassword));
 

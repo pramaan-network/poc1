@@ -17,11 +17,26 @@ function extractToken(req) {
 }
 
 function requireAuth(req, res, next) {
+  const DEBUG = req.path.startsWith("/auth/lookup"); // TEMP instrumentation — /auth/lookup 401 investigation
+  if (DEBUG) {
+    console.log("🔍 [requireAuth DEBUG] --------------------------------");
+    console.log("🔍 [requireAuth DEBUG] path:", req.path);
+    console.log("🔍 [requireAuth DEBUG] Authorization header received:", JSON.stringify(req.headers?.authorization));
+  }
+
   const token = extractToken(req);
-  const live = session.get(token);
+  if (DEBUG) console.log("🔍 [requireAuth DEBUG] token extracted:", token);
+
+  if (DEBUG) console.log("🔍 [requireAuth DEBUG] requireAuth executing, calling session.get(token)...");
+  const live = session.get(token, DEBUG);
+  if (DEBUG) console.log("🔍 [requireAuth DEBUG] session.get() result:", live ? { username: live.username, role: live.role, expiresAt: live.expiresAt, lastActivity: live.lastActivity } : null);
+
   if (!live) {
+    if (DEBUG) console.log("🔍 [requireAuth DEBUG] session invalid/missing -> returning 401 at: middleware.js requireAuth() `if (!live)` branch");
     return res.status(401).json({ success: false, error: "Your session has expired. Please sign in again." });
   }
+
+  if (DEBUG) console.log("🔍 [requireAuth DEBUG] session valid -> req.session attached, calling next()");
   req.session = live;
   next();
 }

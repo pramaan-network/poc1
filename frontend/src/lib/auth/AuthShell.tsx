@@ -162,7 +162,8 @@ function LoginForm({
             username: data.username,
             role: data.role,
             profile: data.profile || {},
-            accountRef: data.accountRef,
+            pramaanId: data.pramaanId,
+            address: data.address,
           },
           remember
         );
@@ -224,7 +225,7 @@ function RegisterForm({ config, switchToLogin }: { config: AuthConfig; switchToL
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ recoveryPhrase: string } | null>(null);
+  const [result, setResult] = useState<{ pramaanId: string; recoveryPhrase: string } | null>(null);
 
   const blur = (k: string) => () => setTouched((t) => ({ ...t, [k]: true }));
 
@@ -281,7 +282,7 @@ function RegisterForm({ config, switchToLogin }: { config: AuthConfig; switchToL
         }),
       });
       const data = await res.json();
-      if (data.success) setResult({ recoveryPhrase: data.recoveryPhrase });
+      if (data.success) setResult({ pramaanId: data.pramaanId, recoveryPhrase: data.recoveryPhrase });
       else setError(data.error || "Registration failed. Please review your details.");
     } catch {
       setError("We couldn't reach the network. Check your connection and try again.");
@@ -291,7 +292,7 @@ function RegisterForm({ config, switchToLogin }: { config: AuthConfig; switchToL
   };
 
   if (result) {
-    return <RecoveryPhraseScreen recoveryPhrase={result.recoveryPhrase} onContinue={switchToLogin} />;
+    return <RecoveryPhraseScreen pramaanId={result.pramaanId} recoveryPhrase={result.recoveryPhrase} onContinue={switchToLogin} />;
   }
 
   return (
@@ -485,9 +486,12 @@ function RecoverFlow({ onDone }: { onDone: () => void }) {
   );
 }
 
-function RecoveryPhraseScreen({ recoveryPhrase, onContinue }: { recoveryPhrase: string; onContinue: () => void }) {
+function RecoveryPhraseScreen({
+  pramaanId, recoveryPhrase, onContinue,
+}: { pramaanId: string; recoveryPhrase: string; onContinue: () => void }) {
   const [confirmed, setConfirmed] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [idCopied, setIdCopied] = useState(false);
   const words = recoveryPhrase.trim().split(/\s+/);
 
   const copy = async () => {
@@ -500,15 +504,25 @@ function RecoveryPhraseScreen({ recoveryPhrase, onContinue }: { recoveryPhrase: 
     }
   };
 
+  const copyId = async () => {
+    try {
+      await navigator.clipboard.writeText(pramaanId);
+      setIdCopied(true);
+      setTimeout(() => setIdCopied(false), 1800);
+    } catch {
+      /* ignore */
+    }
+  };
+
   const download = () => {
     const blob = new Blob(
-      [`PRAMAAN — account recovery phrase\nGenerated: ${new Date().toISOString()}\n\n${recoveryPhrase}\n\nKeep this private. It is the only way to recover access if you lose your password.\n`],
+      [`PRAMAAN — account recovery kit\nGenerated: ${new Date().toISOString()}\n\nPRAMAAN ID: ${pramaanId}\n\nRecovery phrase:\n${recoveryPhrase}\n\nKeep this private. It is the only way to recover access if you lose your password.\n`],
       { type: "text/plain" }
     );
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `pramaan-recovery-phrase.txt`;
+    a.download = `pramaan-recovery-kit.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -520,8 +534,15 @@ function RecoveryPhraseScreen({ recoveryPhrase, onContinue }: { recoveryPhrase: 
       </div>
       <h1 className="un-form__title" style={{ textAlign: "center" }}>Registration complete</h1>
       <p className="un-form__lede" style={{ textAlign: "center" }}>
-        Save your recovery phrase before you continue — it's shown only once.
+        This is your PRAMAAN ID. Save your recovery phrase before you continue — it's shown only once.
       </p>
+
+      <Field label="PRAMAAN ID" htmlFor="reg-pramaan-id"
+        action={<button type="button" className="un-link" onClick={copyId}>{idCopied ? "Copied ✓" : "Copy"}</button>}>
+        <input id="reg-pramaan-id" className="un-input" readOnly value={pramaanId}
+          style={{ fontFamily: "ui-monospace,Menlo,monospace" }} />
+      </Field>
+
       <Alert tone="warn">
         This recovery phrase is the only way to restore access if you forget your password. Store it
         somewhere private. We can never show it to you again.
@@ -532,12 +553,12 @@ function RecoveryPhraseScreen({ recoveryPhrase, onContinue }: { recoveryPhrase: 
         ))}
       </div>
       <div className="un-row" style={{ gap: 10 }}>
-        <Button type="button" variant="secondary" onClick={copy} full>{copied ? "Copied ✓" : "Copy"}</Button>
-        <Button type="button" variant="secondary" onClick={download} full>Download</Button>
+        <Button type="button" variant="secondary" onClick={copy} full>{copied ? "Copied ✓" : "Copy phrase"}</Button>
+        <Button type="button" variant="secondary" onClick={download} full>Download recovery kit</Button>
       </div>
       <label className="un-check un-check--block">
         <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-        <span>I have securely stored my recovery phrase.</span>
+        <span>I have securely stored my PRAMAAN ID and recovery phrase.</span>
       </label>
       <Button type="button" onClick={onContinue} disabled={!confirmed} full>Continue to sign in</Button>
     </div>

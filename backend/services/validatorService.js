@@ -98,7 +98,6 @@ exports.loginValidator = async ({ walletId, passphrase }) => {
   };
 };
 
-
 exports.applyValidator = async ({ walletId, domain, data }) => {
     const metadataValue = data || "{}";
 

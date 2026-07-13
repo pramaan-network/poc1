@@ -4,6 +4,16 @@ const auth = require("./authService");
 const yaml = require("js-yaml");
 const crypto = require("crypto");
 const { parseEvent } = require("../core/parser");
+const accountStore = require("../core/auth/accountStore");
+
+// The client only ever knows a student's PRAMAAN ID, never their address. If
+// `owner` matches a known PRAMAAN ID, resolve it to the underlying address
+// before it reaches the (unchanged) on-chain call; otherwise pass it through
+// unchanged so legacy address-based callers keep working.
+function resolveOwner(owner) {
+  const account = accountStore.getByPramaanId(owner);
+  return account ? account.address : owner;
+}
 
 // Sign a transaction for a business action. Prefers a shared-session `token`
 // (the new authentication layer); falls back to a legacy `walletId` signer so
@@ -74,10 +84,11 @@ exports.getFullHistory = async (id) => {
 exports.registerDocument = async (body) => {
   const { id, owner, metadata, type, walletId, token, issuerAddress } = body;
   const hash = crypto.createHash("sha256").update(JSON.stringify(metadata)).digest("hex");
+  const ownerAddress = resolveOwner(owner);
 
   const res = await signBusinessTx(
     { token, walletId },
-    ["tx", "docreg", "register-document", id, hash, owner, issuerAddress, type, JSON.stringify(metadata)],
+    ["tx", "docreg", "register-document", id, hash, ownerAddress, issuerAddress, type, JSON.stringify(metadata)],
   );
 
   // A successful broadcast reports `code: 0` in the tx response.

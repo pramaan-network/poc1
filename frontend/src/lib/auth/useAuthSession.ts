@@ -16,7 +16,8 @@ export interface AuthSession {
   username: string;
   role: AuthRole;
   profile: Record<string, string>;
-  accountRef: string; // internal correlation id (address) — never shown as a wallet
+  pramaanId: string; // the account's public PRAMAAN ID — the only identity ever shown to the user
+  address: string; // internal on-chain correlation value ONLY — never render/label this in the UI
 }
 
 export function useAuthSession(storageKey: string) {

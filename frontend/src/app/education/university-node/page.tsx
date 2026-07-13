@@ -82,14 +82,14 @@ function Dashboard({ session, onSignOut }: { session: AuthSession; onSignOut: ()
   const orgName = session.profile.organizationName || session.username;
 
   const myProposal = useMemo(
-    () => proposals.find((p) => p.applicant === session.accountRef),
-    [proposals, session.accountRef]
+    () => proposals.find((p) => p.applicant === session.address),
+    [proposals, session.address]
   );
   const hasApplied = !!myProposal;
   const approvals = myProposal?.approvals?.length || 0;
   const isApproved = approvals >= TOTAL_REQUIRED_SIGNATURES;
   const isLive =
-    validators.find((v) => v.address === session.accountRef)?.isLive === true &&
+    validators.find((v) => v.address === session.address)?.isLive === true &&
     myProposal?.status === "ACTIVATED";
   const activeDomain = myProposal?.domain || "education";
 
@@ -111,11 +111,11 @@ function Dashboard({ session, onSignOut }: { session: AuthSession; onSignOut: ()
 
   const refreshDepartments = useCallback(() => {
     if (!isLive) return;
-    fetch(`${API_URL}/issuers/${session.accountRef}`)
+    fetch(`${API_URL}/issuers/${session.address}`)
       .then((r) => r.json())
       .then((d) => setDepartments(d.issuers || []))
       .catch(() => {});
-  }, [isLive, session.accountRef]);
+  }, [isLive, session.address]);
 
   useEffect(() => { refreshDepartments(); }, [refreshDepartments]);
 
@@ -297,74 +297,115 @@ function DepartmentsSection({
 }: {
   session: AuthSession; departments: Department[]; activeDomain: string; onRegistered: () => void; onView: (d: Department) => void;
 }) {
-  const [name, setName] = useState("");
-  const [head, setHead] = useState("");
-  const [email, setEmail] = useState("");
-  const [ref, setRef] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [ok, setOk] = useState(false);
-  const valid = name.trim() && ref.trim();
+  const [pramaanId, setPramaanId] = useState("");
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ pramaanId: string; name: string; email: string; registrationDate: string | null } | null>(null);
 
-  const register = async () => {
-    if (!valid || busy) return;
-    setBusy(true); setError(null); setOk(false);
+  const [department, setDepartment] = useState("");
+  const [designation, setDesignation] = useState("");
+  const [approveBusy, setApproveBusy] = useState(false);
+  const [approveError, setApproveError] = useState<string | null>(null);
+  const [ok, setOk] = useState(false);
+
+  const lookup = async () => {
+    if (!pramaanId.trim() || lookupBusy) return;
+    setLookupBusy(true); setLookupError(null); setPending(null);
+    try {
+      const res = await fetch(`${API_URL}/university/issuer-lookup/${encodeURIComponent(pramaanId.trim())}`, {
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      const data = await res.json();
+      if (data.success) setPending(data.issuer);
+      else setLookupError(data.error || "No pending issuer found for that PRAMAAN ID.");
+    } catch { setLookupError("We couldn't reach the network. Please try again."); }
+    finally { setLookupBusy(false); }
+  };
+
+  const cancelReview = () => { setPending(null); setPramaanId(""); setDepartment(""); setDesignation(""); setApproveError(null); };
+
+  const valid = !!pending && department.trim();
+
+  const approve = async () => {
+    if (!valid || approveBusy) return;
+    setApproveBusy(true); setApproveError(null); setOk(false);
     try {
       const res = await fetch(`${API_URL}/university/add-issuer`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          token: session.token, issuerAddress: ref.trim(), domain: activeDomain,
-          metadata: JSON.stringify({ moniker: name.trim(), coordinator: head.trim(), email: email.trim() }),
+          token: session.token, pramaanId: pending!.pramaanId, domain: activeDomain,
+          metadata: JSON.stringify({
+            moniker: department.trim(), coordinator: pending!.name, email: pending!.email, designation: designation.trim(),
+          }),
         }),
       });
       const data = await res.json();
       if (data.success) {
-        setOk(true); setName(""); setHead(""); setEmail(""); setRef(""); onRegistered();
+        setOk(true); cancelReview(); onRegistered();
         setTimeout(() => setOk(false), 3000);
-      } else setError(data.error || "Registration failed. Please try again.");
-    } catch { setError("We couldn't reach the network. Please try again."); }
-    finally { setBusy(false); }
+      } else setApproveError(data.error || "Approval failed. Please try again.");
+    } catch { setApproveError("We couldn't reach the network. Please try again."); }
+    finally { setApproveBusy(false); }
   };
 
   return (
     <>
-      <SectionLabel>Register department</SectionLabel>
+      <SectionLabel>Issuer management</SectionLabel>
       <div className="un-card" style={{ marginBottom: 24 }}>
         <div className="un-card__accent" style={{ background: "var(--navy)" }} />
         <div className="un-card__body">
-          {error && <Alert tone="error">{error}</Alert>}
-          {ok && <Alert tone="ok">Department registered successfully.</Alert>}
-          <div className="un-grid2">
-            <div className="un-col-span">
-              <Field label="Department name" htmlFor="d-name">
-                <input id="d-name" className="un-input" placeholder="e.g. Faculty of Computer Applications" value={name} onChange={(e) => setName(e.target.value)} />
+          {ok && <Alert tone="ok">Issuer approved successfully.</Alert>}
+
+          {!pending ? (
+            <>
+              <p className="un-card__lede">Enter the PRAMAAN ID an issuer gave you to look up their pending identity, then approve and assign them to a department.</p>
+              {lookupError && <Alert tone="error">{lookupError}</Alert>}
+              <Field label="PRAMAAN ID" htmlFor="d-pramaan-id" hint="Provided by the registrar after they create their PRAMAAN identity.">
+                <input id="d-pramaan-id" className="un-input un-input--mono" placeholder="Paste the issuer's PRAMAAN ID" value={pramaanId} onChange={(e) => setPramaanId(e.target.value)} />
               </Field>
-            </div>
-            <Field label="Head of department" htmlFor="d-head">
-              <input id="d-head" className="un-input" placeholder="Full name" value={head} onChange={(e) => setHead(e.target.value)} />
-            </Field>
-            <Field label="Official email" htmlFor="d-email">
-              <input id="d-email" className="un-input" type="email" placeholder="dept@university.edu" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </Field>
-            <div className="un-col-span">
-              <Field label="Department registration code" htmlFor="d-ref" hint="Provided to the department when they set up their issuing account.">
-                <input id="d-ref" className="un-input un-input--mono" placeholder="Paste the department's code" value={ref} onChange={(e) => setRef(e.target.value)} />
-              </Field>
-            </div>
-          </div>
-          <Button type="button" onClick={register} loading={busy} disabled={!valid || busy} full>
-            {busy ? "Registering…" : "Register department"}
-          </Button>
+              <Button type="button" onClick={lookup} loading={lookupBusy} disabled={!pramaanId.trim() || lookupBusy} full>
+                {lookupBusy ? "Looking up…" : "Add issuer"}
+              </Button>
+            </>
+          ) : (
+            <>
+              {approveError && <Alert tone="error">{approveError}</Alert>}
+              <div className="un-meta">
+                <div><p className="un-meta__k">Name</p><p className="un-meta__v">{pending.name || "—"}</p></div>
+                <div><p className="un-meta__k">Email</p><p className="un-meta__v">{pending.email || "—"}</p></div>
+                <div><p className="un-meta__k">PRAMAAN ID</p><p className="un-meta__v" title={pending.pramaanId}>{pending.pramaanId}</p></div>
+                <div><p className="un-meta__k">Registration date</p><p className="un-meta__v">{pending.registrationDate ? new Date(pending.registrationDate).toLocaleDateString() : "—"}</p></div>
+              </div>
+              <div className="un-grid2">
+                <div className="un-col-span">
+                  <Field label="Department" htmlFor="d-dept">
+                    <input id="d-dept" className="un-input" placeholder="e.g. Faculty of Computer Applications" value={department} onChange={(e) => setDepartment(e.target.value)} />
+                  </Field>
+                </div>
+                <div className="un-col-span">
+                  <Field label="Designation / Role" htmlFor="d-designation">
+                    <input id="d-designation" className="un-input" placeholder="e.g. Registrar" value={designation} onChange={(e) => setDesignation(e.target.value)} />
+                  </Field>
+                </div>
+              </div>
+              <div className="un-row" style={{ gap: 10 }}>
+                <Button type="button" variant="secondary" onClick={cancelReview} disabled={approveBusy} full>Cancel</Button>
+                <Button type="button" onClick={approve} loading={approveBusy} disabled={!valid || approveBusy} full variant="success">
+                  {approveBusy ? "Approving…" : "Approve issuer"}
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
       <div className="un-row un-row--between" style={{ marginBottom: 12 }}>
-        <SectionLabel noMargin>Registered departments</SectionLabel>
-        <span className="un-pill">{departments.length} department{departments.length !== 1 ? "s" : ""}</span>
+        <SectionLabel noMargin>Approved issuers</SectionLabel>
+        <span className="un-pill">{departments.length} issuer{departments.length !== 1 ? "s" : ""}</span>
       </div>
 
       {departments.length === 0 ? (
-        <EmptyState title="No departments yet" text="Register your first department using the form above to start issuing credentials." />
+        <EmptyState title="No issuers yet" text="Approve your first issuer using the form above to start issuing credentials." />
       ) : (
         <div className="un-stack" style={{ gap: 12 }}>
           {departments.map((d, i) => (

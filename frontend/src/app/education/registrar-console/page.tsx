@@ -10,16 +10,16 @@ import { ProfileDialog, ProfileButton } from "@/src/lib/auth/ProfileDialog";
 // own registration business fields; authentication itself is shared.
 const REGISTRAR_AUTH: AuthConfig = {
     role: "ISSUER",
-    registerTitle: "Create your registrar account",
-    registerLede: "Register your department office. You'll receive a one-time recovery phrase at the end.",
+    registerTitle: "Create your PRAMAAN identity",
+    registerLede: "Register as an issuer. You'll receive a one-time recovery phrase at the end.",
     brand: {
         productName: "PRAMAAN",
         portalName: "Registrar Console",
         headline: {
             login: "Welcome back, registrar.",
-            register: "Set up your department's issuing office.",
+            register: "Create your PRAMAAN issuer identity.",
         },
-        text: "Issue and manage verifiable academic certificates for your department under your institution's trust network.",
+        text: "Issue and manage verifiable academic certificates under your institution's trust network, once approved by your University.",
         bullets: [
             "Issue tamper-proof academic certificates",
             "Maintain a complete record of everything you issue",
@@ -27,10 +27,8 @@ const REGISTRAR_AUTH: AuthConfig = {
         ],
     },
     fields: [
-        { name: "registrarName", label: "Registrar name", placeholder: "Full name", section: "Registrar", colSpan: true },
+        { name: "fullName", label: "Full name", placeholder: "Full name", section: "Registrar", colSpan: true },
         { name: "officialEmail", label: "Official email", type: "email", placeholder: "registrar@institution.edu", section: "Registrar", colSpan: true },
-        { name: "departmentName", label: "Department name", placeholder: "e.g. Faculty of Computer Applications", section: "Department", colSpan: true },
-        { name: "institutionName", label: "Institution name", placeholder: "e.g. Delhi University", section: "Department", colSpan: true },
     ],
 };
 
@@ -41,6 +39,8 @@ export default function RegistrarConsole() {
     const [documents, setDocuments] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [showProfile, setShowProfile] = useState(false);
+    const [status, setStatus] = useState<"checking" | "pending" | "active">("checking");
+    const [copied, setCopied] = useState(false);
 
     const [education, setEducation] = useState({
         owner: "",
@@ -51,21 +51,56 @@ export default function RegistrarConsole() {
         grade: "",
     });
 
+    // Student identity is resolved from the PRAMAAN ID — never typed by hand.
+    const [studentLookup, setStudentLookup] = useState<{
+        status: "idle" | "loading" | "found" | "notfound";
+    }>({ status: "idle" });
+
+    useEffect(() => {
+        const pramaanId = education.owner.trim();
+        if (!pramaanId || !session) {
+            setStudentLookup({ status: "idle" });
+            setEducation(e => (e.name ? { ...e, name: "" } : e));
+            return;
+        }
+        setStudentLookup({ status: "loading" });
+        const t = setTimeout(async () => {
+            try {
+                const res = await fetch(`${API_URL}/auth/lookup/${encodeURIComponent(pramaanId)}`, {
+                    headers: { Authorization: `Bearer ${session.token}` },
+                });
+                const data = await res.json();
+                if (data.success) {
+                    setEducation(e => ({ ...e, name: data.name }));
+                    setStudentLookup({ status: "found" });
+                } else {
+                    setEducation(e => ({ ...e, name: "" }));
+                    setStudentLookup({ status: "notfound" });
+                }
+            } catch {
+                setEducation(e => ({ ...e, name: "" }));
+                setStudentLookup({ status: "notfound" });
+            }
+        }, 500);
+        return () => clearTimeout(t);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [education.owner, session]);
+
     useEffect(() => {
         const fetchDetails = async () => {
             try {
-                if (!session?.accountRef) return;
+                if (!session?.address) return;
 
                 const r1 = await fetch(`${API_URL}/issuers`);
                 const d1 = await r1.json();
-                const basic = d1.issuers.find((i: any) => i.address === session.accountRef);
-                if (!basic) return;
+                const basic = d1.issuers.find((i: any) => i.address === session.address);
+                if (!basic) { setStatus("pending"); return; }
 
                 const validatorAddress = basic.validator;
 
                 const r2 = await fetch(`${API_URL}/issuers/${validatorAddress}`);
                 const d2 = await r2.json();
-                const dept = d2.issuers.find((i: any) => i.address === session.accountRef);
+                const dept = d2.issuers.find((i: any) => i.address === session.address);
 
                 const r3 = await fetch(`${API_URL}/proposals`);
                 const d3 = await r3.json();
@@ -77,8 +112,10 @@ export default function RegistrarConsole() {
                 setIssuerInfo(dept);
                 setCollegeInfo({ address: validatorAddress, ...meta });
                 setEducation(prev => ({ ...prev, institute: meta.moniker }));
+                setStatus("active");
             } catch (err) {
                 console.error("Failed to fetch details:", err);
+                setStatus("pending");
             }
         };
         fetchDetails();
@@ -92,7 +129,7 @@ export default function RegistrarConsole() {
     }, [issuerInfo]);
 
     const issueCertificate = async () => {
-        if (!issuerInfo || !session) return;
+        if (!issuerInfo || !session || studentLookup.status !== "found") return;
         setLoading(true);
         const docId = `CERT-${Math.floor(10000000 + Math.random() * 90000000)}`;
         try {
@@ -105,7 +142,7 @@ export default function RegistrarConsole() {
                     metadata: education,
                     type: "education",
                     token: session.token,
-                    issuerAddress: session.accountRef,
+                    issuerAddress: session.address,
                 }),
             });
             const data = await res.json();
@@ -122,6 +159,88 @@ export default function RegistrarConsole() {
     if (!ready) return <div style={{ minHeight: "100vh", background: "#F6F8FB" }} aria-busy="true" />;
     if (!session) return <AuthShell config={REGISTRAR_AUTH} onAuthenticated={onAuthenticated} />;
 
+    const copyPramaanId = async () => {
+        try {
+            await navigator.clipboard.writeText(session.pramaanId);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1800);
+        } catch { /* ignore */ }
+    };
+
+    // ── WAITING FOR UNIVERSITY APPROVAL ─────────────────────────────────────────
+    if (status !== "active") {
+        return (
+            <div style={{ minHeight: "100vh", backgroundColor: "#F8F9FA", fontFamily: "'Inter', sans-serif", color: "#0F172A", display: "flex", flexDirection: "column" }}>
+                <div style={{ backgroundColor: "#0F2A4A", padding: "8px 0", textAlign: "center" }}>
+                    <p style={{ color: "#94A3B8", fontSize: 11, letterSpacing: "0.12em", margin: 0, fontWeight: 500 }}>
+                        GOVERNMENT OF INDIA — PRAMAAN NETWORK — REGISTRAR CONSOLE
+                    </p>
+                </div>
+                <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 24 }}>
+                    <div style={{
+                        width: "100%", maxWidth: 460, backgroundColor: "#fff",
+                        border: "1px solid #E2E8F0", borderRadius: 12, overflow: "hidden",
+                        boxShadow: "0 4px 16px rgba(15,23,42,0.08)"
+                    }}>
+                        <div style={{ height: 3, backgroundColor: "#D97706" }} />
+                        <div style={{ padding: 32, textAlign: "center" }}>
+                            <div style={{
+                                width: 56, height: 56, borderRadius: "50%", margin: "0 auto 18px",
+                                backgroundColor: "#FFFBEB", border: "1px solid #FDE68A",
+                                display: "flex", alignItems: "center", justifyContent: "center"
+                            }}>
+                                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth="1.5">
+                                    <circle cx="12" cy="12" r="9" />
+                                    <path d="M12 7v5l3 3" />
+                                </svg>
+                            </div>
+                            <p style={{ fontSize: 12, fontWeight: 700, color: "#92400E", letterSpacing: "0.06em", textTransform: "uppercase", margin: "0 0 6px" }}>
+                                Identity Created
+                            </p>
+                            <h1 style={{ fontSize: 20, fontWeight: 700, margin: "0 0 10px", color: "#0F172A" }}>
+                                Waiting for University Approval
+                            </h1>
+                            <p style={{ fontSize: 13, color: "#64748B", margin: "0 0 24px", lineHeight: 1.6 }}>
+                                Your PRAMAAN identity has been created. You cannot issue documents until your University Administrator approves your request.
+                            </p>
+
+                            <div style={{ textAlign: "left", marginBottom: 20 }}>
+                                <p style={labelStyle}>Your PRAMAAN ID</p>
+                                <div style={{
+                                    display: "flex", alignItems: "center", gap: 8,
+                                    backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0",
+                                    borderRadius: 8, padding: "10px 12px"
+                                }}>
+                                    <span style={{ flex: 1, fontFamily: "monospace", fontSize: 12.5, color: "#0F172A", wordBreak: "break-all" }}>
+                                        {session.pramaanId}
+                                    </span>
+                                    <button onClick={copyPramaanId} style={{
+                                        flexShrink: 0, padding: "6px 12px", fontSize: 12, fontWeight: 600,
+                                        border: "1px solid #E2E8F0", borderRadius: 6,
+                                        backgroundColor: copied ? "#ECFDF5" : "#fff",
+                                        color: copied ? "#065F46" : "#0F2A4A", cursor: "pointer"
+                                    }}>
+                                        {copied ? "Copied ✓" : "Copy PRAMAAN ID"}
+                                    </button>
+                                </div>
+                                <p style={{ fontSize: 11.5, color: "#94A3B8", margin: "8px 0 0" }}>
+                                    Provide this PRAMAAN ID to your University Administrator for approval.
+                                </p>
+                            </div>
+
+                            <button onClick={handleLogout} style={{
+                                padding: "9px 16px", fontSize: 12.5, fontWeight: 600,
+                                border: "1px solid #E2E8F0", borderRadius: 6,
+                                backgroundColor: "transparent", color: "#64748B", cursor: "pointer"
+                            }}>
+                                Sign out
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     // ── MAIN CONSOLE ──────────────────────────────────────────────────────────
     return (
@@ -265,9 +384,40 @@ export default function RegistrarConsole() {
                             <div style={{ height: 3, backgroundColor: "#0F2A4A" }} />
                             <div style={{ padding: 24 }}>
                                 <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                                    {/* Student PRAMAAN ID — the source of truth for the student's identity */}
+                                    <div>
+                                        <label style={labelStyle}>Student PRAMAAN ID</label>
+                                        <input
+                                            placeholder="Enter student's PRAMAAN ID"
+                                            style={inputStyle}
+                                            value={education.owner}
+                                            onChange={e => setEducation({ ...education, owner: e.target.value })}
+                                        />
+                                        {studentLookup.status === "loading" && (
+                                            <p style={{ fontSize: 11, color: "#94A3B8", margin: "5px 0 0" }}>Looking up student…</p>
+                                        )}
+                                        {studentLookup.status === "found" && (
+                                            <p style={{ fontSize: 11, color: "#059669", fontWeight: 600, margin: "5px 0 0" }}>✓ Student Found</p>
+                                        )}
+                                        {studentLookup.status === "notfound" && (
+                                            <p style={{ fontSize: 11, color: "#DC2626", fontWeight: 600, margin: "5px 0 0" }}>
+                                                No student found with this PRAMAAN ID.
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    {/* Student Full Name — resolved from the PRAMAAN ID, never typed by hand */}
+                                    <div>
+                                        <label style={labelStyle}>Student Full Name</label>
+                                        <input
+                                            value={education.name}
+                                            readOnly
+                                            placeholder="Resolved from PRAMAAN ID"
+                                            style={{ ...inputStyle, backgroundColor: "#F8FAFC", color: "#94A3B8", cursor: "not-allowed" }}
+                                        />
+                                    </div>
+
                                     {[
-                                        { field: "owner", label: "Student ID / Wallet Address", placeholder: "Enter student ID" },
-                                        { field: "name", label: "Student Full Name", placeholder: "Enter full name" },
                                         { field: "course", label: "Programme / Course", placeholder: "e.g. B.Tech Computer Science" },
                                         { field: "year", label: "Year of Passing", placeholder: "e.g. 2024" },
                                         { field: "grade", label: "Grade / CGPA", placeholder: "e.g. A+ or 9.2" },
@@ -277,6 +427,7 @@ export default function RegistrarConsole() {
                                             <input
                                                 placeholder={placeholder}
                                                 style={inputStyle}
+                                                value={(education as any)[field]}
                                                 onChange={e => setEducation({ ...education, [field]: e.target.value })}
                                             />
                                         </div>
@@ -294,7 +445,7 @@ export default function RegistrarConsole() {
 
                                     <button
                                         onClick={issueCertificate}
-                                        disabled={loading}
+                                        disabled={loading || studentLookup.status !== "found"}
                                         style={{
                                             marginTop: 4,
                                             width: "100%",
@@ -302,11 +453,11 @@ export default function RegistrarConsole() {
                                             fontSize: 13,
                                             fontWeight: 600,
                                             letterSpacing: "0.03em",
-                                            backgroundColor: loading ? "#94A3B8" : "#0F2A4A",
+                                            backgroundColor: (loading || studentLookup.status !== "found") ? "#94A3B8" : "#0F2A4A",
                                             color: "#fff",
                                             border: "none",
                                             borderRadius: 6,
-                                            cursor: loading ? "not-allowed" : "pointer",
+                                            cursor: (loading || studentLookup.status !== "found") ? "not-allowed" : "pointer",
                                             transition: "background 0.15s"
                                         }}
                                     >

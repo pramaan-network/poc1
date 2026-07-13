@@ -48,7 +48,7 @@ exports.createAccount = async ({ role, username, password, confirmPassword, prof
   const account = store.create({
     username: uname,
     role,
-    walletId,
+    walletId, // internal only; store.create() also mints the public pramaanId
     keyName: created.keyName,
     keyringDir: created.keyringDir,
     address: created.address,
@@ -63,6 +63,7 @@ exports.createAccount = async ({ role, username, password, confirmPassword, prof
     success: true,
     username: account.username,
     role: account.role,
+    pramaanId: account.pramaanId,
     recoveryPhrase: created.mnemonic,
   };
 };
@@ -144,8 +145,7 @@ exports.me = (session) => {
     account: {
       username: account.username,
       role: account.role,
-      accountId: account.walletId, // PRAMAAN internal account id
-      accountRef: account.address, // internal account identifier
+      pramaanId: account.pramaanId, // the ONE public identity shown to users
       profile: account.profile || {},
       status: account.status || "ACTIVE",
       recoveryStatus: account.recoveryEnabled ? "ENABLED" : "NOT SET",
@@ -157,15 +157,14 @@ exports.me = (session) => {
 };
 
 // Update editable business profile fields. Immutable identity fields (username,
-// role, accountId, address) are never accepted here.
+// role, pramaanId, walletId, address) are never accepted here.
 exports.updateProfile = (session, patch) => {
   const clean = { ...(patch || {}) };
   delete clean.username;
   delete clean.role;
-  delete clean.accountId;
+  delete clean.pramaanId;
   delete clean.walletId;
   delete clean.address;
-  delete clean.accountRef;
 
   const rec = store.updateProfile(session.username, clean);
   if (!rec) return { success: false, error: "Account not found." };
@@ -196,6 +195,17 @@ exports.changePassword = async (session, { currentPassword, newPassword, confirm
   session.password = newPassword;
   console.log(`🔑 Password changed for account: ${account.username}`);
   return { success: true };
+};
+
+// Resolve a PRAMAAN ID to its account's public display name. Used by issuer
+// portals to auto-fill the holder's name instead of having it typed in by
+// hand. Reuses the existing accountStore lookup — no new identity system.
+exports.lookupByPramaanId = ({ pramaanId }) => {
+  if (!pramaanId) return { success: false, error: "PRAMAAN ID is required." };
+  const account = store.getByPramaanId(pramaanId.trim());
+  if (!account) return { success: false, error: "No student found with this PRAMAAN ID." };
+  const name = account.profile?.fullName || account.username;
+  return { success: true, name, pramaanId: account.pramaanId };
 };
 
 // ---- Shared helpers for portal BUSINESS services ------------------------

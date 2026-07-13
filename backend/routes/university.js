@@ -11,5 +11,6 @@ const controller = require("../controllers/universityController");
 router.post("/university/apply", requireAuth, asyncHandler(controller.apply));
 router.post("/university/activate", requireAuth, asyncHandler(controller.activate));
 router.post("/university/add-issuer", requireAuth, asyncHandler(controller.addIssuer));
+router.get("/university/issuer-lookup/:pramaanId", requireAuth, asyncHandler(controller.lookupIssuer));
 
 module.exports = router;

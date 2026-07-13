@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const CONFIG = require("../../config");
 
 // ---------------------------------------------------------------------------
@@ -8,6 +9,8 @@ const CONFIG = require("../../config");
 // One record per account, keyed by unique lowercase username:
 //   username   -> login handle (also the keyring key name)
 //   role       -> VALIDATOR | ISSUER | USER
+//   pramaanId  -> opaque PUBLIC identity shown to the user (the only id the
+//                 UI and cross-party workflows should ever reference)
 //   walletId   -> opaque PRAMAAN internal id (never shown to the user)
 //   keyName    -> Cosmos keyring key name (== username)
 //   keyringDir -> per-account keyring directory (--keyring-dir)
@@ -26,6 +29,19 @@ const FILE = CONFIG.AUTH_STORE_FILE;
 const LEGACY_UNIVERSITY_FILE = CONFIG.UNIVERSITY_STORE_FILE;
 
 const accounts = new Map(); // username(lower) -> record
+const byPramaanId = new Map(); // pramaanId -> username(lower)
+
+function generatePramaanId() {
+  let id;
+  do {
+    id = `PRAMAAN-${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
+  } while (byPramaanId.has(id));
+  return id;
+}
+
+function indexRecord(rec) {
+  if (rec.pramaanId) byPramaanId.set(rec.pramaanId, rec.username);
+}
 
 function persist() {
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
@@ -44,6 +60,7 @@ function importLegacyUniversity() {
       accounts.set(r.username.toLowerCase(), {
         username: r.username.toLowerCase(),
         role: "VALIDATOR",
+        pramaanId: r.pramaanId || generatePramaanId(),
         walletId: r.walletId,
         keyName: r.keyName,
         keyringDir: r.keyringDir,
@@ -75,9 +92,21 @@ function load() {
       }
     }
     const imported = importLegacyUniversity();
-    if (imported > 0) {
+
+    // Backfill pramaanId for any pre-existing record that predates this field.
+    let backfilled = 0;
+    for (const rec of accounts.values()) {
+      if (!rec.pramaanId) {
+        rec.pramaanId = generatePramaanId();
+        backfilled++;
+      }
+      indexRecord(rec);
+    }
+
+    if (imported > 0 || backfilled > 0) {
       persist();
-      console.log(`🗄️  Auth store: imported ${imported} legacy university account(s).`);
+      if (imported > 0) console.log(`🗄️  Auth store: imported ${imported} legacy university account(s).`);
+      if (backfilled > 0) console.log(`🗄️  Auth store: backfilled pramaanId for ${backfilled} account(s).`);
     }
     console.log(`🗄️  Auth store loaded (${accounts.size} account(s)) from ${FILE}`);
   } catch (err) {
@@ -98,11 +127,17 @@ function getByAddress(address) {
   return null;
 }
 
+function getByPramaanId(pramaanId) {
+  const username = byPramaanId.get(String(pramaanId || "").trim());
+  return username ? getByUsername(username) : null;
+}
+
 function create(record) {
   const username = String(record.username).toLowerCase();
   const rec = {
     username,
     role: record.role,
+    pramaanId: generatePramaanId(),
     walletId: record.walletId,
     keyName: record.keyName,
     keyringDir: record.keyringDir,
@@ -115,6 +150,7 @@ function create(record) {
     lastLoginAt: null,
   };
   accounts.set(username, rec);
+  indexRecord(rec);
   persist();
   return rec;
 }
@@ -145,5 +181,5 @@ function all() {
 load();
 
 module.exports = {
-  existsUsername, getByUsername, getByAddress, create, all, touchLogin, updateProfile,
+  existsUsername, getByUsername, getByAddress, getByPramaanId, create, all, touchLogin, updateProfile,
 };

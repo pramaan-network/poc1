@@ -1,0 +1,2926 @@
+diff --git a/backend/config/index.js b/backend/config/index.js
+index b159d22..e737b1f 100644
+--- a/backend/config/index.js
++++ b/backend/config/index.js
+@@ -1,20 +1,25 @@
+-// Centralized configuration — every configurable value in the backend
+-// originates here. Override any value via environment variables.
++// Centralized configuration — the single source of truth for every
++// configurable value in the backend. Override any value via environment
++// variables; the fallbacks below describe the local development chain.
+ const env = (key, fallback) =>
+   process.env[key] !== undefined && process.env[key] !== ""
+     ? process.env[key]
+     : fallback;
+ 
+ module.exports = {
+-  // Blockchain
++  // Blockchain node / CLI
+   BINARY: env("PRAMAAN_BINARY", "pramaand"),
+-  CHAIN_ID: env("PRAMAAN_CHAIN_ID", "pramaan-edu"),
++  // Must match the chain_id in the node's genesis.json.
++  CHAIN_ID: env("PRAMAAN_CHAIN_ID", "pramaan"),
+   HOME: env("PRAMAAN_HOME", "/home/dhaval/edu/.pramaand"),
++  NODE: env("PRAMAAN_NODE", "tcp://localhost:26657"),
+   KEYRING_BACKEND: env("PRAMAAN_KEYRING_BACKEND", "file"),
+   // Dev-only default; set PRAMAAN_KEYRING_PASSPHRASE in production.
+   KEYRING_PASSPHRASE: env("PRAMAAN_KEYRING_PASSPHRASE", "123456789"),
+   FEES: env("PRAMAAN_FEES", "1000stake"),
+   DENOM: env("PRAMAAN_DENOM", "stake"),
++  GAS: env("PRAMAAN_GAS", "auto"),
++  GAS_ADJUSTMENT: env("PRAMAAN_GAS_ADJUSTMENT", "1.3"),
+ 
+   // Infrastructure
+   NODE_CONTAINER: env("PRAMAAN_NODE_CONTAINER", "pramaan-root"),
+diff --git a/backend/core/executor.js b/backend/core/executor.js
+index 5492d3e..4e43ffd 100644
+--- a/backend/core/executor.js
++++ b/backend/core/executor.js
+@@ -1,63 +1,128 @@
+-const { exec, spawn } = require("child_process");
+-
+-// ✅ EXISTING (KEEP — for NON-interactive commands)
+-function execPromise(cmd) {
+-  return new Promise((resolve, reject) => {
+-    exec(cmd, (err, stdout, stderr) => {
+-      if (err) {
+-        return reject(stderr || err.message);
+-      }
+-      resolve(stdout);
+-    });
+-  });
+-}
+-
+-// ✅ NEW (ADD — for blockchain / interactive CLI)
+-function runCLI(command, args, options = {}) {
+-  return new Promise((resolve) => {
+-    const child = spawn(command, args);
+-
+-    let output = "";
+-    let error = "";
+-
+-    child.stdout.on("data", (data) => {
+-      output += data.toString();
+-    });
+-
+-    child.stderr.on("data", (data) => {
+-      error += data.toString();
+-    });
+-
+-    // 🔥 CRITICAL FIX — DELAY INPUT
+-    setTimeout(() => {
+-      if (options.passphrase) {
+-        child.stdin.write(options.passphrase + "\n");
+-
+-        if (options.repeat) {
+-          child.stdin.write(options.passphrase + "\n");
+-        }
+-      }
+-
+-      child.stdin.end();
+-    }, 500); // 🔥 IMPORTANT (not 0 or 100)
+-
+-    child.on("close", (code) => {
+-      if (code !== 0) {
+-        return resolve({
+-          success: false,
+-          error: error || output,
+-        });
+-      }
+-
+-      resolve({
+-        success: true,
+-        output,
+-      });
+-    });
+-  });
+-}
+-
+-module.exports = {
+-  execPromise, // ✅ keep for queries
+-  runCLI,      // ✅ use for tx / keys / login
+-};
+\ No newline at end of file
++const { exec, spawn, execSync } = require("child_process");
++const CONFIG = require("../config");
++
++// ---------------------------------------------------------------------------
++// Single execution layer for the `pramaand` CLI.
++//   - execPromise: non-interactive commands (queries) that return stdout.
++//   - runCLI:      interactive commands (keys / tx) that need a passphrase
++//                  written to stdin (file keyring backend).
++// All configuration (binary, chain-id, home, keyring, fees, passphrase) is
++// sourced from ../config — never hardcode these values in a service.
++// ---------------------------------------------------------------------------
++
++const BINARY = CONFIG.BINARY;
++
++// Prefix a CLI sub-command with the configured binary and the shared
++// query flags (--home/--node), e.g. cli("query issuer issuers") ->
++// "pramaand query issuer issuers --home <HOME> --node <NODE>".
++function cli(subcommand) {
++  return `${BINARY} ${subcommand} --home ${CONFIG.HOME} --node ${CONFIG.NODE}`;
++}
++
++// Non-interactive command runner. Rejects with stderr on non-zero exit.
++function execPromise(cmd) {
++  return new Promise((resolve, reject) => {
++    exec(cmd, { maxBuffer: 1024 * 1024 * 32 }, (err, stdout, stderr) => {
++      if (err) {
++        return reject(stderr || err.message);
++      }
++      resolve(stdout);
++    });
++  });
++}
++
++// Synchronous JSON query helper. Runs `${BINARY} <subcommand>` and parses the
++// stdout as JSON. Returns `fallback` (default null) on any error so callers
++// never crash on a transient CLI/parse failure.
++function querySync(subcommand, fallback = null) {
++  try {
++    const out = execSync(cli(subcommand), {
++      encoding: "utf-8",
++      maxBuffer: 1024 * 1024 * 32,
++    });
++    return JSON.parse(out);
++  } catch (err) {
++    console.error(`❌ querySync failed: ${subcommand} — ${err.message}`);
++    return fallback;
++  }
++}
++
++// -------- Flag builders: the single source of truth for CLI flags --------
++
++function homeFlags() {
++  return ["--home", CONFIG.HOME];
++}
++
++function keyringFlags() {
++  return ["--keyring-backend", CONFIG.KEYRING_BACKEND, ...homeFlags()];
++}
++
++// Standard flags for a broadcastable transaction.
++function txFlags({ from, fees = CONFIG.FEES } = {}) {
++  return [
++    ...(from ? ["--from", from] : []),
++    "--chain-id", CONFIG.CHAIN_ID,
++    "--node", CONFIG.NODE,
++    "--fees", fees,
++    "--gas", CONFIG.GAS,
++    "--gas-adjustment", CONFIG.GAS_ADJUSTMENT,
++    ...keyringFlags(),
++    "-y",
++  ];
++}
++
++// Interactive CLI runner. Spawns the configured binary with `args`, then
++// writes the passphrase to stdin (twice if `repeat`, e.g. first-time key
++// creation). Resolves with { success, code, output, error }.
++function runCLI(args, options = {}) {
++  const {
++    passphrase = CONFIG.KEYRING_PASSPHRASE,
++    repeat = false,
++    delayMs = CONFIG.STDIN_INJECT_DELAY_MS,
++  } = options;
++
++  return new Promise((resolve) => {
++    const child = spawn(BINARY, args);
++
++    let output = "";
++    let error = "";
++
++    child.stdout.on("data", (d) => (output += d.toString()));
++    child.stderr.on("data", (d) => (error += d.toString()));
++
++    child.on("error", (err) => {
++      resolve({ success: false, code: -1, output, error: err.message });
++    });
++
++    // Delay the write so the CLI's password prompt is ready to read stdin.
++    setTimeout(() => {
++      try {
++        child.stdin.write(passphrase + "\n");
++        if (repeat) child.stdin.write(passphrase + "\n");
++        child.stdin.end();
++      } catch {
++        // stdin may already be closed if the process exited early.
++      }
++    }, delayMs);
++
++    child.on("close", (code) => {
++      resolve({
++        success: code === 0,
++        code,
++        output,
++        error: error || (code !== 0 ? output : ""),
++      });
++    });
++  });
++}
++
++module.exports = {
++  BINARY,
++  cli,
++  execPromise,
++  querySync,
++  runCLI,
++  homeFlags,
++  keyringFlags,
++  txFlags,
++};
+diff --git a/backend/services/authorityService.js b/backend/services/authorityService.js
+index 79fc0ad..8a1da51 100644
+--- a/backend/services/authorityService.js
++++ b/backend/services/authorityService.js
+@@ -1,13 +1,12 @@
+-const { spawn } = require("child_process");
+-const { execPromise } = require("../core/executor");
++const { execPromise, cli } = require("../core/executor");
++const { createIdentity, loginIdentity, runSignedTx } = require("../core/keyService");
+ const yaml = require("js-yaml");
+-const crypto = require("crypto");
+ const { fundAddress } = require("../core/provisioner");
+ 
+ // 👑 GET AUTHORITIES
+ exports.getAuthorities = async () => {
+   const out = await execPromise(
+-    "pramaand query authority authorities"
++    cli("query authority authorities")
+   );
+ 
+   const parsed = yaml.load(out);
+@@ -19,155 +18,70 @@ exports.getAuthorities = async () => {
+ 
+ // 👑 CREATE AUTHORITY
+ exports.createAuthority = async () => {
+-  const name = "auth_" + crypto.randomBytes(4).toString("hex");
+-  const passphrase = "123456789";
+-
+-  return new Promise((resolve, reject) => {
+-    const child = spawn("pramaand", [
+-      "keys", 
+-      "add", 
+-      name,
+-      "--keyring-backend", 
+-      "file",
+-      "--home", 
+-      "/home/dhaval/edu/.pramaand",
+-    ]);
+-
+-    let output = "";
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-    child.stderr.on("data", (d) => (output += d.toString()));
+-
+-    setTimeout(() => {
+-      child.stdin.write(passphrase + "\n");
+-      child.stdin.write(passphrase + "\n");
+-      child.stdin.end();
+-    }, 200);
+-
+-    child.on("close", async (code) => {
+-      if (code !== 0) return reject(output);
+-
+-      const address = output.match(/address:\s*(\S+)/)?.[1];
+-      const lines = output.split("\n").map((l) => l.trim()).filter(Boolean);
+-
+-      let mnemonic = "";
+-      for (const line of lines) {
+-        const words = line.split(" ").filter(Boolean);
+-        if (words.length >= 12 && words.length <= 24) {
+-          mnemonic = words.join(" ");
+-        }
+-      }
++  const identity = await createIdentity("auth", "authority");
++  if (!identity.success) {
++    console.error("❌ Authority key creation failed:", identity.error);
++    return { success: false, error: identity.error };
++  }
+ 
+-      // 🔥 AUTO-FUNDING TRIGGER
+-      let isFunded = false;
+-      if (address) {
+-        console.log(`🏦 [SYSTEM] Provisioning initial credits for ${address}...`);
+-        isFunded = await fundAddress(address, "100000stake");
+-      }
++  let isFunded = false;
++  if (identity.address) {
++    console.log(`🏦 [SYSTEM] Provisioning initial credits for ${identity.address}...`);
++    isFunded = await fundAddress(identity.address);
++  }
+ 
+-      resolve({
+-        success: true,
+-        name,
+-        address,
+-        mnemonic,
+-        passphrase,
+-        funded: isFunded // Notify frontend if multisig succeeded
+-      });
+-    });
+-  });
++  return {
++    success: true,
++    walletId: identity.walletId,
++    address: identity.address,
++    mnemonic: identity.mnemonic,
++    passphrase: identity.passphrase,
++    funded: isFunded,
++  };
+ };
+ 
+ // 👑 LOGIN AUTHORITY
+-exports.loginAuthority = async ({ name, passphrase }) => {
+-  return new Promise((resolve, reject) => {
+-    const child = spawn("pramaand", [
+-      "keys",
+-      "show",
+-      name,
+-      "-a",
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-    ]);
+-
+-    let output = "";
+-
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-
+-    child.stdin.write(passphrase + "\n");
+-    child.stdin.end();
+-
+-    child.on("close", (code) => {
+-      if (code !== 0) {
+-        return reject("Login failed");
+-      }
+-
+-      resolve({
+-        success: true,
+-        name,
+-        address: output.trim(),
+-      });
+-    });
+-  });
++exports.loginAuthority = async ({ walletId, passphrase }) => {
++  const res = await loginIdentity(walletId, passphrase);
++  if (!res.success) {
++    console.error(`❌ Authority login failed for ${walletId}:`, res.error);
++    return { success: false, error: res.error };
++  }
++  return { success: true, walletId: res.walletId, address: res.address };
+ };
+ 
+ // 👑 APPROVE VALIDATOR
+-exports.approveValidator = async ({ name, proposalId }) => {
+-  const passphrase = "123456789";
++exports.approveValidator = async ({ walletId, proposalId,}) => {
++  console.log("approveValidator()", {
++    walletId,
++    proposalId,
++  });
+ 
+-  return new Promise((resolve, reject) => {
+-    const child = spawn("pramaand", [
++  const res = await runSignedTx(
++    [
+       "tx",
+       "validatorreg",
+       "approve-validator",
+       "--proposal-id",
+       proposalId,
+-      "--from",
+-      name,
+-      "--chain-id",
+-      "pramaan-edu",
+-      "--fees",
+-      "1000stake",
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-      "-y",
+-    ]);
+-
+-    let output = "";
+-    let error = "";
+-
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-    child.stderr.on("data", (d) => (error += d.toString()));
+-
+-    child.stdin.write(passphrase + "\n");
+-    child.stdin.end();
+-
+-child.on("close", (code) => {
+-  console.log("---- CLI OUTPUT ----");
+-  console.log(output);
+-  console.log("---- CLI ERROR ----");
+-  console.log(error);
+-  console.log("--------------------");
++    ],
++    { walletId},
++  );
+ 
+-  if (code !== 0) {
+-    return reject(error || output);
++  if (!res.success) {
++    console.error(`❌ Approve validator (proposal ${proposalId}) failed:`, res.error);
++    return { success: false, error: res.error };
+   }
+ 
+-  resolve({
+-    success: true,
+-    result: output,
+-  });
+-});
+-  });
++  console.log(`✅ Validator proposal ${proposalId} approved by wallet ${walletId}`);
++  return { success: true, result: res.output };
+ };
+ 
+ exports.getAuthorityDetails = async (address) => {
+   try {
+     // 1. Get basic authority info from state
+     const out = await execPromise(
+-      `pramaand query authority authority --address ${address} --home /home/dhaval/.pramaand --output json`
++      cli(`query authority authority --address ${address} --output json`)
+     );
+     const parsedState = JSON.parse(out);
+     
+@@ -180,7 +94,7 @@ exports.getAuthorityDetails = async (address) => {
+     // 2. Fetch the Identity Packet from the Transaction Memo
+     try {
+         const txSearchRaw = await execPromise(
+-            `pramaand query txs --query "authority.created.address='${address}'" --home /home/dhaval/.pramaand --output json`
++            cli(`query txs --query "authority.created.address='${address}'" --output json`)
+         );
+         
+         const txData = JSON.parse(txSearchRaw);
+diff --git a/backend/services/documentService.js b/backend/services/documentService.js
+index c452fcb..48c6141 100644
+--- a/backend/services/documentService.js
++++ b/backend/services/documentService.js
+@@ -1,14 +1,12 @@
+-const { execPromise } = require("../core/executor");
+-const { spawn } = require("child_process");
++const { execPromise, cli } = require("../core/executor");
++const { runSignedTx } = require("../core/keyService");
+ const yaml = require("js-yaml");
+ const crypto = require("crypto");
+ const { parseEvent } = require("../core/parser");
+ 
+-const HOME = "/home/dhaval/edu/.pramaand";
+-
+ exports.getAllDocuments = async (query) => {
+   const { issuer, owner } = query;
+-  const stdout = await execPromise("pramaand query docreg query-documents");
++  const stdout = await execPromise(cli("query docreg query-documents"));
+   const parsed = yaml.load(stdout);
+   let docs = parsed.documents || [];
+ 
+@@ -38,8 +36,8 @@ exports.getAllDocuments = async (query) => {
+ };
+ 
+ exports.getFullHistory = async (id) => {
+-  const issueQuery = `pramaand query txs --query "document.registered.doc_id='${id}'" -o json`;
+-  const transferQuery = `pramaand query txs --query "document_transferred.id='${id}'" -o json`;
++  const issueQuery = cli(`query txs --query "document.registered.doc_id='${id}'" -o json`);
++  const transferQuery = cli(`query txs --query "document_transferred.id='${id}'" -o json`);
+ 
+   const [res1, res2] = await Promise.all([
+     execPromise(issueQuery).catch(() => '{"txs":[]}'),
+@@ -65,62 +63,44 @@ exports.getFullHistory = async (id) => {
+ };
+ 
+ exports.registerDocument = async (body) => {
+-  return new Promise((resolve, reject) => {
+-    const { id, owner, metadata, type, issuerName } = body;
+-    const hash = crypto.createHash("sha256").update(JSON.stringify(metadata)).digest("hex");
+-    const child = spawn("pramaand", ["tx", "docreg", "register-document", id, hash, owner, body.issuerAddress, type, JSON.stringify(metadata), "--from", issuerName, "--chain-id", "pramaan", "--fees", "1000stake", "--keyring-backend", "file", "--home", HOME, "-y"]);
+-    
+-    let output = "";
+-    child.stdout.on("data", d => output += d.toString());
+-    setTimeout(() => { child.stdin.write("123456789\n"); child.stdin.end(); }, 300);
+-    child.on("close", () => output.includes("code: 0") ? resolve({ success: true }) : reject(new Error(output)));
+-  });
++  const { id, owner, metadata, type, walletId, issuerAddress } = body;
++  const hash = crypto.createHash("sha256").update(JSON.stringify(metadata)).digest("hex");
++
++  const res = await runSignedTx(
++    ["tx", "docreg", "register-document", id, hash, owner, issuerAddress, type, JSON.stringify(metadata)],
++    { walletId },
++  );
++
++  // A successful broadcast reports `code: 0` in the tx response.
++  if (!res.success || !res.output.includes("code: 0")) {
++    console.error(`❌ Register document ${id} failed:`, res.error || res.output);
++    throw new Error(res.error || res.output);
++  }
++
++  console.log(`✅ Document ${id} registered by wallet ${walletId}`);
++  return { success: true };
+ };
+ 
+-// 🔁 TRANSFER
+-exports.transferDocument = (body) => {
+-  return new Promise((resolve, reject) => {
+-    const { id, newOwner, issuerName } = body;
+-
+-    const child = spawn("pramaand", [
+-      "tx",
+-      "docreg",
+-      "transfer-document",
+-      id,
+-      newOwner,
+-      "--from",
+-      issuerName,
+-      "--chain-id",
+-      "pramaan-edu",
+-      "--fees",
+-      "1000stake",
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-      "-y",
+-    ]);
+-
+-    let output = "";
+-    let error = "";
+-
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-    child.stderr.on("data", (d) => (error += d.toString()));
+-
+-    child.stdin.write("123456789\n");
+-    child.stdin.end();
+-
+-    child.on("close", (code) => {
+-      if (code !== 0) {
+-        return reject(new Error(error || output));
+-      }
+-      resolve({ success: true, result: output });
+-    });
+-  });
++exports.transferDocument = async (body) => {
++  const { id, newOwner, walletId } = body;
++
++  const res = await runSignedTx(
++    ["tx", "docreg", "transfer-document", id, newOwner],
++    { walletId },
++  );
++
++  if (!res.success) {
++    console.error(`❌ Transfer of doc ${id} failed:`, res.error);
++    throw new Error(res.error);
++  }
++
++  console.log(`✅ Document ${id} transferred to ${newOwner}`);
++  return { success: true, result: res.output };
+ };
++
+ exports.verifyDocument = async (id) => {
+   const stdout = await execPromise(
+-    "pramaand query docreg query-documents"
++    cli("query docreg query-documents")
+   );
+ 
+   const parsed = yaml.load(stdout);
+@@ -144,7 +124,7 @@ exports.verifyDocument = async (id) => {
+ 
+   try {
+     const txOut = await execPromise(
+-      `pramaand query txs --query "document.registered.doc_id='${id}'" -o json`
++      cli(`query txs --query "document.registered.doc_id='${id}'" -o json`)
+     );
+ 
+     const txParsed = JSON.parse(txOut);
+diff --git a/backend/services/issuerService.js b/backend/services/issuerService.js
+index b0d5a9e..21ac648 100644
+--- a/backend/services/issuerService.js
++++ b/backend/services/issuerService.js
+@@ -1,14 +1,13 @@
+-const { execPromise, runCLI } = require("../core/executor");
+-const { spawn } = require("child_process");
++const { execPromise, cli } = require("../core/executor");
++const { createIdentity, loginIdentity } = require("../core/keyService");
+ const { fundAddress } = require("../core/provisioner");
+ 
+ const yaml = require("js-yaml");
+-const crypto = require("crypto");
+ 
+ // 🏢 GET ALL ISSUERS (READ → execPromise OK)
+ exports.getIssuers = async () => {
+   const out = await execPromise(
+-    "pramaand query issuer issuers"
++    cli("query issuer issuers")
+   );
+ 
+   const parsed = yaml.load(out);
+@@ -21,7 +20,7 @@ exports.getIssuers = async () => {
+ exports.getIssuersByValidator = async (validatorAddress) => {
+   try {
+     // 1. Get the authorized addresses from State
+-    const stateOut = await execPromise("pramaand query issuer issuers --output yaml");
++    const stateOut = await execPromise(cli("query issuer issuers --output yaml"));
+     const stateParsed = yaml.load(stateOut);
+     const allIssuers = stateParsed?.issuers || [];
+ 
+@@ -36,7 +35,7 @@ exports.getIssuersByValidator = async (validatorAddress) => {
+     // 2. 🔥 FIXED COMMAND: Using --query instead of --event
+     // We query for transactions where the action matches our issuer creation
+     const txSearchOut = await execPromise(
+-      `pramaand query txs --query "message.action='/pramaan.issuer.v1.MsgCreateIssuer'" --limit 100 --output json`
++      cli(`query txs --query "message.action='/pramaan.issuer.v1.MsgCreateIssuer'" --limit 100 --output json`)
+     );
+     
+     const txData = JSON.parse(txSearchOut);
+@@ -81,222 +80,50 @@ exports.getIssuersByValidator = async (validatorAddress) => {
+ };
+ 
+ exports.createIssuer = async () => {
+-  const uniqueName = "issuer_" + crypto.randomBytes(4).toString("hex");
+-  const passphrase = "123456789";
++  console.log("📝 Creating Department Issuer...");
+ 
+-  console.log("📝 Creating Department Issuer:", uniqueName);
+-
+-  return new Promise((resolve) => {
+-    const child = spawn("pramaand", [
+-      "keys",
+-      "add",
+-      uniqueName,
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-    ]);
+-
+-    let output = "";
+-
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-    child.stderr.on("data", (d) => (output += d.toString()));
+-
+-    // 🔐 Inject passphrase
+-    setTimeout(() => {
+-      child.stdin.write(passphrase + "\n");
+-      child.stdin.write(passphrase + "\n");
+-      child.stdin.end();
+-    }, 300);
+-
+-    child.on("close", async (code) => {
+-      if (code !== 0) {
+-        console.error("❌ Issuer Creation Failed:", output);
+-        return resolve({ success: false, error: output });
+-      }
+-
+-      // 🔍 Extract Details
+-      const address = output.match(/address:\s*(\S+)/)?.[1];
+-      const lines = output.split("\n").map((l) => l.trim()).filter(Boolean);
+-
+-      let mnemonic = "";
+-      for (const line of lines) {
+-        const words = line.split(" ").filter(Boolean);
+-        if (words.length >= 12 && words.length <= 24) {
+-          mnemonic = words.join(" ");
+-        }
+-      }
+-
+-   let fundedSuccessfully = false;
+-      if (address) {
+-        console.log(`📝 [DEPARTMENT_PROVISION] Funding Issuer: ${address}`);
+-        fundedSuccessfully = await fundAddress(address); 
+-      }
+-
+-      console.log(`✅ Issuer ${uniqueName} created and funded: ${fundedSuccessfully}`);
+-
+-      resolve({
+-        success: true,
+-        name: uniqueName,
+-        address,
+-        mnemonic,
+-        passphrase,
+-        funded: fundedSuccessfully,
+-        type: "DEPARTMENT_ISSUER"
+-      });
+-    });
+-  });
+-};
+-
+-// 🏢 LOGIN ISSUER (FIXED 🔥)
+-exports.loginIssuer = async (data) => {
+-  const { name, passphrase } = data;
+-
+-  const res = await runCLI(
+-    "pramaand",
+-    [
+-      "keys",
+-      "show",
+-      name,
+-      "-a",
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-    ],
+-    {
+-      passphrase,
+-    }
+-  );
++  const identity = await createIdentity("issuer", "issuer");
++  if (!identity.success) {
++    console.error("❌ Issuer Creation Failed:", identity.error);
++    return { success: false, error: identity.error };
++  }
+ 
+-  if (!res.success) {
+-    return {
+-      success: false,
+-      error: res.error,
+-    };
++  let fundedSuccessfully = false;
++  if (identity.address) {
++    console.log(`📝 [DEPARTMENT_PROVISION] Funding Issuer: ${identity.address}`);
++    fundedSuccessfully = await fundAddress(identity.address);
+   }
+ 
++  console.log(`✅ Issuer wallet ${identity.walletId} created and funded: ${fundedSuccessfully}`);
++
+   return {
+     success: true,
+-    address: res.output.trim(),
+-    name,
++    walletId: identity.walletId,
++    address: identity.address,
++    mnemonic: identity.mnemonic,
++    passphrase: identity.passphrase,
++    funded: fundedSuccessfully,
++    type: "DEPARTMENT_ISSUER",
+   };
+ };
+ 
+-// 🏢 ADD ISSUER (ON-CHAIN 🔥 FIXED)
+-exports.addIssuer = async (data) => {
+-  const {
+-    validator,
+-    issuer,
+-    domain,
+-    from,
+-    fees = "1000stake",
+-  } = data;
+-
+-  const passphrase = "123456789";
+-
+-  const res = await runCLI(
+-    "pramaand",
+-    [
+-      "tx",
+-      "issuer",
+-      "add-issuer",
+-      validator,
+-      issuer,
+-      domain,
+-      "--from",
+-      from,
+-      "--fees",
+-      fees,
+-      "--chain-id",
+-      "pramaan-edu",
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-      "-y",
+-    ],
+-    {
+-      passphrase,
+-    }
+-  );
+-
++// 🏢 LOGIN ISSUER
++exports.loginIssuer = async ({ walletId, passphrase }) => {
++  const res = await loginIdentity(walletId, passphrase);
+   if (!res.success) {
+-    return {
+-      success: false,
+-      error: res.error,
+-    };
++    console.error(`❌ Issuer login failed for ${walletId}:`, res.error);
++    return { success: false, error: res.error };
+   }
+-
+-  return {
+-    success: true,
+-    result: res.output,
+-  };
++  return { success: true, walletId: res.walletId, address: res.address };
+ };
+ 
+ 
+-exports.getSingleIssuerDetails = async (address) => {
+-  try {
+-    // 1. Check if the address is even an authorized issuer in the current State
+-    const stateOut = await execPromise(`pramaand query issuer get-issuer ${address} --output json`);
+-    const state = JSON.parse(stateOut);
+-    
+-    if (!state || !state.issuer) {
+-      return { success: false, error: "Address not authorized on L1" };
+-    }
+-
+-    // 2. Scan Blockchain history for the specific 'MsgCreateIssuer' that contains this address
+-    // We search for transactions where this address was the one being created
+-    const txSearchOut = await execPromise(
+-      `pramaand query txs --query "message.action='/pramaan.issuer.v1.MsgCreateIssuer' AND create_issuer.address='${address}'" --output json`
+-    );
+-    
+-    const txData = JSON.parse(txSearchOut);
+-    const txs = txData.tx_responses || txData.txs || [];
+-
+-    let metadata = { moniker: "Department Office", coordinator: "Official", email: "N/A" };
+-    let txHash = "ON-CHAIN";
+-
+-    if (txs.length > 0) {
+-      const latestTx = txs[0];
+-      txHash = latestTx.txhash;
+-      const body = latestTx.tx?.body || latestTx.body;
+-      
+-      if (body && body.memo) {
+-        try {
+-          metadata = JSON.parse(body.memo);
+-        } catch (e) {
+-          console.log(`⚠️ Memo for ${address} is not JSON`);
+-        }
+-      }
+-    }
+-
+-    // 3. Reconstruct the full profile including the validator link
+-    return {
+-      success: true,
+-      issuer: {
+-        address: address,
+-        validator: state.issuer.validator,
+-        domain: state.issuer.domain,
+-        moniker: metadata.moniker || "Authority Node",
+-        coordinator: metadata.coordinator || "HOD",
+-        email: metadata.email || "N/A",
+-        txHash: txHash
+-      }
+-    };
+-
+-  } catch (e) {
+-    console.error("❌ Single Issuer Fetch Error:", e.message);
+-    return { success: false, error: "Issuer not found or chain error" };
+-  }
+-};
+-
+ exports.getSingleIssuerDetails = async (address) => {
+   try {
+     // 1. Validate address exists in State
+     let state;
+     try {
+-      const stateOut = await execPromise(`pramaand query issuer get-issuer ${address} --output json`);
++      const stateOut = await execPromise(cli(`query issuer get-issuer ${address} --output json`));
+       state = JSON.parse(stateOut);
+     } catch (err) {
+       console.log(`⚠️ Issuer ${address} not found in state.`);
+@@ -310,7 +137,7 @@ exports.getSingleIssuerDetails = async (address) => {
+     // 2. Scan for the specific Creation TX to get the Memo details
+     // Added specific check to ensure query finds the right event
+     const txSearchOut = await execPromise(
+-      `pramaand query txs --query "message.action='/pramaan.issuer.v1.MsgCreateIssuer' AND create_issuer.address='${address}'" --output json`
++      cli(`query txs --query "message.action='/pramaan.issuer.v1.MsgCreateIssuer' AND create_issuer.address='${address}'" --output json`)
+     );
+     
+     const txData = JSON.parse(txSearchOut || "{}");
+diff --git a/backend/services/userService.js b/backend/services/userService.js
+index 8bb1c63..740ca67 100644
+--- a/backend/services/userService.js
++++ b/backend/services/userService.js
+@@ -1,230 +1,142 @@
+-const { spawn } = require("child_process");
+-const { execPromise } = require("../core/executor");
+-const yaml = require("js-yaml");
+-const crypto = require("crypto");
+-const { fundAddress } = require("../core/provisioner");
+-
+-
+-// 👤 CREATE USER
+-exports.createUser = async () => {
+-  const name = "user_" + crypto.randomBytes(4).toString("hex");
+-  const passphrase = "123456789";
+-
+-  return new Promise((resolve, reject) => {
+-    const child = spawn("pramaand", [
+-      "keys",
+-      "add",
+-      name,
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-    ]);
+-
+-    let output = "";
+-
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-    child.stderr.on("data", (d) => (output += d.toString()));
+-
+-    setTimeout(() => {
+-      child.stdin.write(passphrase + "\n");
+-      child.stdin.write(passphrase + "\n");
+-      child.stdin.end();
+-    }, 200);
+-
+-    child.on("close", async (code) => {
+-      if (code !== 0) return reject(output);
+-
+-      const address = output.match(/address:\s*(\S+)/)?.[1];
+-
+-      // 🔥 ADD THIS BLOCK (MISSING PART)
+-      let isFunded = false;
+-      if (address) {
+-        console.log(`🏦 [SYSTEM] Funding user ${address}...`);
+-        isFunded = await fundAddress(address, "100000stake");
+-      }
+-
+-      resolve({
+-        success: true,
+-        name,
+-        address,
+-        passphrase,
+-        funded: isFunded
+-      });
+-    });
+-  });
+-};
+-
+-// 👤 LOGIN USER
+-exports.loginUser = async ({ name, passphrase }) => {
+-  return new Promise((resolve, reject) => {
+-    const child = spawn("pramaand", [
+-      "keys",
+-      "show",
+-      name,
+-      "-a",
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-    ]);
+-
+-    let output = "";
+-
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-
+-    child.stdin.write(passphrase + "\n");
+-    child.stdin.end();
+-
+-    child.on("close", (code) => {
+-      if (code !== 0) return reject("Login failed");
+-
+-      resolve({
+-        success: true,
+-        name,
+-        address: output.trim(),
+-      });
+-    });
+-  });
+-};
+-
+-// 👤 USER DOCUMENTS
+-exports.getUserDocuments = async (address) => {
+-  const out = await execPromise(
+-    "pramaand query docreg query-documents"
+-  );
+-
+-  const parsed = yaml.load(out);
+-  let docs = parsed.documents || [];
+-
+-  docs = docs.filter((d) => d.owner === address);
+-
+-  const normalized = docs.map((d) => {
+-    let meta = {};
+-
+-    try {
+-      meta =
+-        typeof d.metadata === "string"
+-          ? JSON.parse(d.metadata)
+-          : d.metadata || {};
+-    } catch {
+-      meta = {};
+-    }
+-
+-    return {
+-      id: d.id,
+-      owner: d.owner,
+-      issuer: d.issuer,
+-      status: d.status || "ISSUED",
+-      domain: d.domain || d.doc_type || d.type || "education",
+-      metadata: meta,
+-    };
+-  });
+-
+-  return {
+-    documents: normalized,
+-  };
+-};
+-
+-// 🔥 NEW — PREVIOUSLY OWNED DOCUMENTS (FIXED)
+-exports.getPreviouslyOwnedDocs = async (address) => {
+-  const transferQuery = `pramaand query txs --query "document_transferred.from='${address}'" -o json`;
+-
+-  try {
+-    const out = await execPromise(transferQuery);
+-    const txs = JSON.parse(out).txs || [];
+-
+-    const results = [];
+-
+-    for (const tx of txs) {
+-      for (const event of tx.events || []) {
+-        if (event.type !== "document_transferred") continue;
+-
+-        const attrs = {};
+-        (event.attributes || []).forEach((a) => {
+-          attrs[a.key] = a.value;
+-        });
+-
+-        const docId = attrs.id;
+-
+-        // 🔥 GET ORIGINAL ISSUE TX
+-        let issueTx = null;
+-
+-        try {
+-          const issueOut = await execPromise(
+-            `pramaand query txs --query "document.registered.doc_id='${docId}'" -o json`
+-          );
+-
+-          const parsedIssue = JSON.parse(issueOut).txs || [];
+-          issueTx = parsedIssue[0]?.txhash || null;
+-        } catch {}
+-
+-        results.push({
+-          id: docId,
+-          from: attrs.from,
+-          to: attrs.to,
+-          transferTx: tx.txhash,
+-          issueTx,
+-        });
+-      }
+-    }
+-
+-    return { documents: results };
+-
+-  } catch (e) {
+-    return { documents: [] };
+-  }
+-};
+-
+-// 👤 TRANSFER
+-exports.transferDocument = async ({ id, newOwner, userName }) => {
+-  const passphrase = "123456789";
+-
+-  return new Promise((resolve) => {
+-    const child = spawn("pramaand", [
+-      "tx",
+-      "docreg",
+-      "transfer-document",
+-      id,
+-      newOwner,
+-      "--from",
+-      userName,
+-      "--chain-id",
+-      "pramaan-edu",
+-      "--fees",
+-      "1000stake",
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-      "-y",
+-    ]);
+-
+-    let output = "";
+-
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-    child.stderr.on("data", (d) => (output += d.toString()));
+-
+-    console.log("📤 TRANSFER OUTPUT STREAM:", output);
+-
+-    child.stdin.write(passphrase + "\n");
+-    child.stdin.end();
+-
+-    child.on("close", (code) => {
+-      console.log("✅ TRANSFER EXIT CODE:", code);
+-      console.log("📦 FULL OUTPUT:\n", output);
+-
+-      if (code !== 0) {
+-        return resolve({
+-          success: false,
+-          error: output,
+-        });
+-      }
+-
+-      resolve({
+-        success: true,
+-        result: output,
+-      });
+-    });
+-  });
++const { execPromise, cli } = require("../core/executor");
++const { createIdentity, loginIdentity, runSignedTx } = require("../core/keyService");
++const yaml = require("js-yaml");
++const { fundAddress } = require("../core/provisioner");
++
++
++// 👤 CREATE USER
++exports.createUser = async () => {
++  const identity = await createIdentity("user", "user");
++  if (!identity.success) {
++    console.error("❌ User key creation failed:", identity.error);
++    return { success: false, error: identity.error };
++  }
++
++  let isFunded = false;
++  if (identity.address) {
++    console.log(`🏦 [SYSTEM] Funding user ${identity.address}...`);
++    isFunded = await fundAddress(identity.address);
++  }
++
++  return {
++    success: true,
++    walletId: identity.walletId,
++    address: identity.address,
++    passphrase: identity.passphrase,
++    funded: isFunded,
++  };
++};
++
++// 👤 LOGIN USER
++exports.loginUser = async ({ walletId, passphrase }) => {
++  const res = await loginIdentity(walletId, passphrase);
++  if (!res.success) {
++    console.error(`❌ User login failed for ${walletId}:`, res.error);
++    return { success: false, error: res.error };
++  }
++  return { success: true, walletId: res.walletId, address: res.address };
++};
++
++// 👤 USER DOCUMENTS
++exports.getUserDocuments = async (address) => {
++  const out = await execPromise(
++    cli("query docreg query-documents")
++  );
++
++  const parsed = yaml.load(out);
++  let docs = parsed.documents || [];
++
++  docs = docs.filter((d) => d.owner === address);
++
++  const normalized = docs.map((d) => {
++    let meta = {};
++
++    try {
++      meta =
++        typeof d.metadata === "string"
++          ? JSON.parse(d.metadata)
++          : d.metadata || {};
++    } catch {
++      meta = {};
++    }
++
++    return {
++      id: d.id,
++      owner: d.owner,
++      issuer: d.issuer,
++      status: d.status || "ISSUED",
++      domain: d.domain || d.doc_type || d.type || "education",
++      metadata: meta,
++    };
++  });
++
++  return {
++    documents: normalized,
++  };
++};
++
++// 🔥 NEW — PREVIOUSLY OWNED DOCUMENTS (FIXED)
++exports.getPreviouslyOwnedDocs = async (address) => {
++  const transferQuery = cli(`query txs --query "document_transferred.from='${address}'" -o json`);
++
++  try {
++    const out = await execPromise(transferQuery);
++    const txs = JSON.parse(out).txs || [];
++
++    const results = [];
++
++    for (const tx of txs) {
++      for (const event of tx.events || []) {
++        if (event.type !== "document_transferred") continue;
++
++        const attrs = {};
++        (event.attributes || []).forEach((a) => {
++          attrs[a.key] = a.value;
++        });
++
++        const docId = attrs.id;
++
++        // 🔥 GET ORIGINAL ISSUE TX
++        let issueTx = null;
++
++        try {
++          const issueOut = await execPromise(
++            cli(`query txs --query "document.registered.doc_id='${docId}'" -o json`)
++          );
++
++          const parsedIssue = JSON.parse(issueOut).txs || [];
++          issueTx = parsedIssue[0]?.txhash || null;
++        } catch {}
++
++        results.push({
++          id: docId,
++          from: attrs.from,
++          to: attrs.to,
++          transferTx: tx.txhash,
++          issueTx,
++        });
++      }
++    }
++
++    return { documents: results };
++
++  } catch (e) {
++    return { documents: [] };
++  }
++};
++
++// 👤 TRANSFER
++exports.transferDocument = async ({ id, newOwner, walletId }) => {
++  const res = await runSignedTx(
++    ["tx", "docreg", "transfer-document", id, newOwner],
++    { walletId },
++  );
++
++  if (!res.success) {
++    console.error(`❌ Transfer failed for doc ${id}:`, res.error);
++    return { success: false, error: res.error };
++  }
++
++  console.log(`✅ Transfer of doc ${id} to ${newOwner} broadcast`);
++  return { success: true, result: res.output };
+ };
+\ No newline at end of file
+diff --git a/backend/services/validatorService.js b/backend/services/validatorService.js
+index 159f89f..b9aa417 100644
+--- a/backend/services/validatorService.js
++++ b/backend/services/validatorService.js
+@@ -1,13 +1,12 @@
+-const { execPromise, runCLI } = require("../core/executor");
+-const { spawn } = require("child_process");
++const { execPromise, cli } = require("../core/executor");
++const { createIdentity, loginIdentity, runSignedTx } = require("../core/keyService");
+ const yaml = require("js-yaml");
+-const crypto = require("crypto");
+ const { fundAddress } = require("../core/provisioner");
+ 
+ exports.getValidators = async () => {
+   const [vOut, pOut] = await Promise.all([
+-    execPromise("pramaand query validatorreg validators"),
+-    execPromise("pramaand query validatorreg proposals"),
++    execPromise(cli("query validatorreg validators")),
++    execPromise(cli("query validatorreg proposals")),
+   ]);
+ 
+   const vParsed = yaml.load(vOut);
+@@ -30,146 +29,84 @@ exports.getValidators = async () => {
+ };
+ 
+ exports.createValidator = async () => {
+-  const name = "validator_" + crypto.randomBytes(4).toString("hex");
+-  const passphrase = "123456789";
+-
+-  console.log("🔥 [SYSTEM] Initiating Validator Genesis:", name);
+-
+-  return new Promise((resolve) => {
+-    const child = spawn("pramaand", [
+-      "keys",
+-      "add",
+-      name,
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-    ]);
+-
+-    let output = "";
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-    child.stderr.on("data", (d) => (output += d.toString()));
+-
+-    // 🔐 Inject passphrase for file keyring encryption
+-    setTimeout(() => {
+-      child.stdin.write(passphrase + "\n");
+-      child.stdin.write(passphrase + "\n");
+-      child.stdin.end();
+-    }, 200);
+-
+-    child.on("close", async (code) => {
+-      if (code !== 0) {
+-        return resolve({ success: false, error: output });
+-      }
+-
+-      // 🔍 Parse Ledger Output
+-      const address = output.match(/address:\s*(\S+)/)?.[1];
+-      const pubkey = output.match(/pubkey:\s*'([^']+)'/)?.[1];
+-      const lines = output.split("\n").map((l) => l.trim()).filter(Boolean);
+-
+-      let mnemonic = "";
+-      for (const line of lines) {
+-        const words = line.split(" ").filter(Boolean);
+-        if (words.length >= 12 && words.length <= 24) {
+-          mnemonic = words.join(" ");
+-        }
+-      }
+-
+-      // 🔥 AUTO-FUNDING TRIGGER
+-      let isFunded = false;
+-      if (address) {
+-        console.log(`🏦 [SYSTEM] Provisioning L1 Stake for Validator: ${address}...`);
+-        
+-        // ✅ CORRECT CALL: Use the name you imported at the top of the file
+-        try {
+-          isFunded = await fundAddress(address); 
+-        } catch (fundErr) {
+-          console.error("❌ Funding sequence interrupted:", fundErr);
+-          isFunded = false;
+-        }
+-      }
+-
+-      resolve({
+-        success: true,
+-        name,
+-        address,
+-        pubkey,
+-        mnemonic,
+-        passphrase,
+-        funded: isFunded,
+-        raw: output
+-      });
+-    });
+-  });
++  console.log("🔥 [SYSTEM] Initiating Validator Genesis...");
++
++  const identity = await createIdentity("validator", "validator");
++  if (!identity.success) {
++    console.error("❌ Validator key creation failed:", identity.error);
++    return { success: false, error: identity.error };
++  }
++
++  let isFunded = false;
++  if (identity.address) {
++    console.log(`🏦 [SYSTEM] Provisioning L1 Stake for Validator: ${identity.address}...`);
++    try {
++      isFunded = await fundAddress(identity.address);
++    } catch (fundErr) {
++      console.error("❌ Funding sequence interrupted:", fundErr);
++      isFunded = false;
++    }
++  }
++
++  return {
++    success: true,
++    walletId: identity.walletId,
++    address: identity.address,
++    pubkey: identity.pubkey,
++    mnemonic: identity.mnemonic,
++    passphrase: identity.passphrase,
++    funded: isFunded,
++  };
+ };
+ 
+-exports.loginValidator = async ({ name, passphrase }) => {
+-  const res = await runCLI(
+-    "pramaand",
+-    [
+-      "keys",
+-      "show",
+-      name,
+-      "-a",
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-    ],
+-    { passphrase }
+-  );
++exports.loginValidator = async ({ walletId, passphrase }) => {
++  console.log("loginValidator()", {
++    walletId,
++    passphrase: passphrase ? "***" : undefined,
++  });
++
++  const res = await loginIdentity(walletId, passphrase);
+ 
+   if (!res.success) {
+-    return { success: false, error: res.error };
++    console.error(
++      `❌ Validator login failed for ${walletId}:`,
++      res.error
++    );
++
++    return {
++      success: false,
++      error: res.error,
++    };
+   }
+ 
+   return {
+     success: true,
+-    name,
+-    address: res.output.trim(),
++    walletId: res.walletId,
++    address: res.address,
+   };
+ };
+ 
+ 
+-exports.applyValidator = async ({ name, domain, data }) => {
+-  const passphrase = "123456789";
+-
+-  // Check if data is provided, otherwise send a default or empty string
+-  const metadataValue = data || "{}";
++exports.applyValidator = async ({ walletId, domain, data }) => {
++    const metadataValue = data || "{}";
+ 
+-const res = await runCLI(
+-    "pramaand",
+-    [
+-      "tx",
+-      "validatorreg",
+-      "apply-validator",
+-      "--domain", domain, 
+-      "--data", metadataValue, 
+-      "--from", name,
+-      "--chain-id", "pramaan",
+-      "--fees", "1000stake",
+-      "--keyring-backend", "file",
+-      "--home", "/home/dhaval/edu/.pramaand",
+-      "-y",
+-    ],
+-    { passphrase }
++  const res = await runSignedTx(
++    ["tx", "validatorreg", "apply-validator", "--domain", domain, "--data", metadataValue],
++    { walletId },
+   );
+ 
+-  console.log("📦 APPLY VALIDATOR OUTPUT:\n", res.output);
+-
+   if (!res.success) {
++    console.error(`❌ Apply validator failed for ${walletId}:`, res.error);
+     return { success: false, error: res.error };
+   }
+ 
+-  return {
+-    success: true,
+-    result: res.output,
+-  };
++  console.log(`✅ Validator application submitted for wallet ${walletId} (domain ${domain})`);
++  return { success: true, result: res.output };
+ };
+ 
+ exports.getProposals = async () => {
+   const out = await execPromise(
+-    "pramaand query validatorreg proposals"
++    cli("query validatorreg proposals")
+   );
+ 
+   const parsed = yaml.load(out);
+@@ -179,111 +116,72 @@ exports.getProposals = async () => {
+   };
+ };
+ 
+-exports.activateValidator = async ({ name, proposalId }) => {
+-    const passphrase = "123456789";
+-
+-    console.log(`🚀 Service: Activating node [${name}] via Proposal ID [${proposalId}]`);
+-
+-    return new Promise((resolve) => {
+-        const child = spawn("pramaand", [
+-            "tx",
+-            "validatorreg",
+-            "activate-validator",
+-            "--proposal-id", // 👈 Added this flag
+-            proposalId,      // 👈 The value now follows the flag
+-            "--from",
+-            name,
+-            "--chain-id",
+-            "pramaan-edu",
+-            "--fees",
+-            "1000stake",
+-            "--keyring-backend",
+-            "file",
+-            "--home",
+-            "/home/dhaval/edu/.pramaand",
+-            "-y",
+-        ]);
+-
+-        let output = "";
+-        let error = "";
+-
+-        child.stdout.on("data", (d) => { output += d.toString(); });
+-        child.stderr.on("data", (d) => { error += d.toString(); });
+-
+-        // 🔐 Inject Passphrase
+-        child.stdin.write(passphrase + "\n");
+-        child.stdin.end();
+-
+-        child.on("close", (code) => {
+-            if (code !== 0) {
+-                console.error("❌ ACTIVATION ERROR:", error);
+-                return resolve({
+-                    success: false,
+-                    error: error.trim() || "CLI Execution Failed",
+-                });
+-            }
+-
+-            console.log("📦 CLI OUTPUT:\n", output);
+-
+-            // Extract TxHash
+-            const txHash = output.match(/txhash:\s*(\S+)/)?.[1];
+-
+-            resolve({
+-                success: true,
+-                txHash: txHash,
+-                result: output,
+-            });
+-        });
+-    });
+-};
++exports.activateValidator = async ({ walletId, proposalId }) => {
++  console.log(`🚀 Service: Activating node [wallet ${walletId}] via Proposal ID [${proposalId}]`);
++
++  const res = await runSignedTx(
++    ["tx", "validatorreg", "activate-validator", "--proposal-id", proposalId],
++    { walletId },
++  );
++
++  if (!res.success) {
++    console.error("❌ ACTIVATION ERROR:", res.error);
++    return { success: false, error: res.error || "CLI Execution Failed" };
++  }
+ 
+-let localIssuerDetails = {};
++  const txHash = res.output.match(/txhash:\s*(\S+)/)?.[1];
++  console.log(`✅ Validator wallet ${walletId} activated (tx ${txHash || "unknown"})`);
++  return { success: true, txHash, result: res.output };
++};
+ 
+ exports.addIssuer = async (data) => {
+-  const { validatorName, issuerAddress, domain, metadata, fees = "1000stake" } = data;
+-  const passphrase = "123456789";
+-  const noteValue = typeof metadata === 'string' ? metadata : JSON.stringify(metadata || {});
++  const { walletId, issuerAddress, domain, metadata, fees } = data;
++  const noteValue = typeof metadata === "string" ? metadata : JSON.stringify(metadata || {});
+ 
+   console.log(`📡 [L1_TX] Provisioning Issuer: ${issuerAddress} via --note`);
+ 
+-  const res = await runCLI(
+-    "pramaand",
++  const res = await runSignedTx(
+     [
+       "tx", "issuer", "create-issuer",
+       "--address", issuerAddress,
+       "--domain", domain,
+-      "--from", validatorName,
+-      "--note", noteValue, 
+-      "--chain-id", "pramaan",
+-      "--fees", fees,
+-      "--keyring-backend", "file",
+-      "--home", "/home/dhaval/edu/.pramaand",
+-      "--output", "json", // 🔥 Force JSON output to capture the hash
+-      "-y",
++      "--note", noteValue,
++      "--output", "json", // force JSON output to capture the tx hash
+     ],
+-    { passphrase }
++    { walletId, fees },
+   );
+ 
+-  if (res.success) {
+-    try {
+-      // 🛡️ PARSE THE CLI OUTPUT TO FIND THE HASH
+-      const txData = JSON.parse(res.output);
+-      const txHash = txData.txhash;
+-      
+-      console.log(`✅ [L1_CONFIRMED] Transaction Successful!`);
+-      console.log(`🔗 [TX_HASH]: ${txHash}`); // 🔥 THIS WILL NOW PRINT IN PM2 LOGS
+-      
+-      // Update local registry
+-      localIssuerDetails[issuerAddress] = JSON.parse(noteValue);
+-      
+-      return { success: true, hash: txHash, result: res.output };
+-    } catch (e) {
+-      // Fallback if parsing fails but CLI reported success
+-      console.log("📦 CLI Raw Output:", res.output);
+-      return { success: true, result: res.output };
+-    }
++  if (!res.success) {
++    console.error(`❌ [L1_ERROR] add issuer ${issuerAddress}:`, res.error);
++    return { success: false, error: res.error };
++  }
++
++  try {
++    const txHash = JSON.parse(res.output).txhash;
++    console.log(`✅ [L1_CONFIRMED] Issuer ${issuerAddress} provisioned (tx ${txHash})`);
++    return { success: true, hash: txHash, result: res.output };
++  } catch {
++    // CLI reported success but output was not JSON — still a success.
++    console.log("📦 CLI Raw Output:", res.output);
++    return { success: true, result: res.output };
++  }
++};
++
++exports.revokeIssuer = async (data) => {
++  const { walletId, issuerAddress, fees } = data;
++
++  console.log(`🚫 [L1_TX] Revoking Issuer: ${issuerAddress}`);
++
++  const res = await runSignedTx(
++    ["tx", "issuer", "revoke-issuer", "--address", issuerAddress],
++    { walletId, fees },
++  );
++
++  if (!res.success) {
++    console.error(`❌ Revoke issuer failed for ${issuerAddress}:`, res.error);
++    return { success: false, error: res.error };
+   }
+ 
+-  console.error("❌ [L1_ERROR]:", res.error);
+-  return { success: false, error: res.error };
++  console.log(`✅ Issuer ${issuerAddress} revoked by wallet ${walletId}`);
++  return { success: true, result: res.output };
+ };
+\ No newline at end of file
+diff --git a/backend/services/verificationService.js b/backend/services/verificationService.js
+index 2bf4274..588b550 100644
+--- a/backend/services/verificationService.js
++++ b/backend/services/verificationService.js
+@@ -1,7 +1,5 @@
+-const { spawn } = require("child_process");
+-const { execPromise } = require("../core/executor");
+-const yaml = require("js-yaml");
+-const crypto = require("crypto");
++const { execPromise, cli } = require("../core/executor");
++const { runSignedTx } = require("../core/keyService");
+ 
+ // 🔥 TEMP MEMORY STORE (replace later with DB / blockchain)
+ let requests = [];
+@@ -42,80 +40,33 @@ exports.getPending = async (address) => {
+   );
+ };
+ 
+-exports.approve = async ({ nonce, owner, note, userName, docId }) => {
+-  const passphrase = "123456789";
++exports.approve = async ({ nonce, owner, note, walletId, docId }) => {
++  const memo = JSON.stringify({ t: "V", d: docId, n: note.slice(0, 80) });
+ 
+-const verificationData = {
+-  t: "V",
+-  d: docId,
+-  n: note.slice(0, 80)
+-};
++  const res = await runSignedTx(
++    ["tx", "bank", "send", owner, owner, "1stake", "--note", memo],
++    { walletId },
++  );
+ 
+-  const memo = JSON.stringify(verificationData);
+-
+-  return new Promise((resolve) => {
+-    const child = spawn("pramaand", [
+-      "tx",
+-      "bank",
+-      "send",
+-      owner,
+-      owner,
+-      "1stake",
+-      "--note",
+-      memo,
+-      "--from",
+-      userName, // 🔥 USER KEY
+-      "--chain-id",
+-      "pramaan-edu",
+-      "--fees",
+-      "1000stake",
+-      "--keyring-backend",
+-      "file",
+-      "--home",
+-      "/home/dhaval/edu/.pramaand",
+-      "-y"
+-    ]);
+-
+-    let output = "";
+-
+-    child.stdout.on("data", (d) => (output += d.toString()));
+-    child.stderr.on("data", (d) => (output += d.toString()));
+-
+-    child.stdin.write(passphrase + "\n");
+-    child.stdin.end();
+-
+-child.on("close", (code) => {
+-  console.log("EXIT CODE", code);
+-  console.log("FULL OUTPUT:\n", output);
+-
+-  if (code === 0) {
+-    const reqItem = requests.find(r => r.nonce === nonce);
+-
+-    if (reqItem) {
+-      reqItem.status = "VERIFIED";
+-      reqItem.verifiedAt = Date.now();
+-    }
++  if (!res.success) {
++    console.error(`❌ Verification approve failed (nonce ${nonce}):`, res.error);
++    return { success: false, error: res.error };
+   }
+ 
+-  if (code !== 0) {
+-    return resolve({
+-      success: false,
+-      error: output
+-    });
++  const reqItem = requests.find((r) => r.nonce === nonce);
++  if (reqItem) {
++    reqItem.status = "VERIFIED";
++    reqItem.verifiedAt = Date.now();
+   }
+ 
+-  resolve({
+-    success: true,
+-    result: output
+-  });
+-});
+-  });
++  console.log(`✅ Verification approved for doc ${docId} (nonce ${nonce})`);
++  return { success: true, result: res.output };
+ };
+ 
+ exports.getHistory = async (address) => {
+   try {
+     const out = await execPromise(
+-      `pramaand query txs --query "message.sender='${address}'" -o json`
++      cli(`query txs --query "message.sender='${address}'" -o json`)
+     );
+ 
+     
+diff --git a/backend/test/authority_test.js b/backend/test/authority_test.js
+index 2e0af18..0143f4a 100644
+--- a/backend/test/authority_test.js
++++ b/backend/test/authority_test.js
+@@ -2,24 +2,29 @@ import fetch from "node-fetch";
+ 
+ const BASE = "process.env.NEXT_PUBLIC_API";
+ 
+-// AUTHORITY DATA
+-const AUTHORITIES = [
+-  {
+-    name: "MOE",
+-    keyName: "authority1",
+-    address: "pramaan12hmg4am3n2z54x47dy30nafky4x0vkg64engx6"
+-  },
+-  {
+-    name: "UGC",
+-    keyName: "authority2",
+-    address: "pramaan1u94h7aklyydzwndkq5fshal3wm7qqa8je9avex"
+-  },
+-  {
+-    name: "NAAC",
+-    keyName: "authority3",
+-    address: "pramaan1sf5hjylufz3r4mkkxk0cgypnc6a82xu58f8g8q"
++// AUTHORITY DATA — provisioned at startup via the canonical wallet API.
++// Never hardcode a keyring name / wallet id; each run gets its own real
++// authorities from POST /authority/create.
++let AUTHORITIES = [];
++
++async function provisionAuthorities(count = 3) {
++  const labels = ["MOE", "UGC", "NAAC"];
++  const created = [];
++
++  for (let i = 0; i < count; i++) {
++    try {
++      const res = await fetch(`${BASE}/authority/create`, { method: "POST" });
++      const data = await res.json();
++      if (data.success) {
++        created.push({ name: labels[i] || `AUTH_${i}`, walletId: data.walletId, address: data.address });
++      }
++    } catch (err) {
++      log({ type: "AUTHORITY_PROVISION_ERROR", error: err.message });
++    }
+   }
+-];
++
++  return created;
++}
+ 
+ // UTIL
+ const sleep = (ms) => new Promise(res => setTimeout(res, ms));
+@@ -121,7 +126,7 @@ try {
+       "Content-Type": "application/json"
+     },
+     body: JSON.stringify({
+-      name: auth.keyName,
++      walletId: auth.walletId,
+       proposalId: proposal.id
+     })
+   });
+@@ -154,6 +159,12 @@ try {
+ async function run() {
+ console.log("🔥 AUTHORITY TEST V2 STARTED");
+ 
++AUTHORITIES = await provisionAuthorities();
++if (AUTHORITIES.length === 0) {
++  console.error("❌ No authorities could be provisioned — aborting");
++  return;
++}
++
+ while (true) {
+ 
+ 
+diff --git a/backend/test/issuer_test.js b/backend/test/issuer_test.js
+index 9befecf..ca13b5f 100644
+--- a/backend/test/issuer_test.js
++++ b/backend/test/issuer_test.js
+@@ -31,7 +31,7 @@ log({ type: "ISSUER_CREATE_ERROR", error: err.message });
+ }
+ 
+ // 🔐 STEP 2 — LOGIN
+-async function login(name, passphrase) {
++async function login(walletId, passphrase) {
+ const start = now();
+ 
+ try {
+@@ -40,7 +40,7 @@ method: "POST",
+ headers: {
+ "Content-Type": "application/json"
+ },
+-body: JSON.stringify({ name, passphrase })
++body: JSON.stringify({ walletId, passphrase })
+ });
+ 
+ 
+@@ -133,7 +133,7 @@ year: 2026,
+ grade: "A"
+ },
+ type: "education",
+-issuerName: session.name,
++walletId: session.walletId,
+ issuerAddress: session.address
+ };
+ 
+@@ -172,7 +172,7 @@ const created = await createIssuer();
+ if (!created) return;
+ 
+ // Login
+-const session = await login(created.name, created.passphrase);
++const session = await login(created.walletId, created.passphrase);
+ if (!session) return;
+ 
+ // Fetch issuer context
+diff --git a/backend/test/stress.js b/backend/test/stress.js
+index eb1e10f..d3e1dc0 100644
+--- a/backend/test/stress.js
++++ b/backend/test/stress.js
+@@ -1,9 +1,10 @@
+-const { registerDocument } = require("../services/documentService.js"); 
++const { registerDocument } = require("../services/documentService.js");
++const { createIssuer } = require("../services/issuerService.js");
+ const fs = require("fs");
+ const path = require("path");
+ const { execSync } = require("child_process");
++const CONFIG = require("../config");
+ 
+-const DB_PATH = "/home/dhaval/edu/.pramaand/data/application.db";
+ const REPORT_PATH = path.join(__dirname, `stress_report_${Date.now()}.json`);
+ 
+ const waitForBlock = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+@@ -11,7 +12,7 @@ const waitForBlock = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+ function getDbSizeKB() {
+   try {
+     // Reaches into the container and gets the size in KB (-k flag)
+-    const out = execSync("docker exec pramaan-root du -k /app/.pramaand/data/application.db", { stdio: 'pipe' }).toString();
++    const out = execSync(`docker exec ${CONFIG.NODE_CONTAINER} du -k /app/.pramaand/data/application.db`, { stdio: 'pipe' }).toString();
+     
+     // Parses the output (e.g., "46080    /app/.pramaand/data/application.db")
+     const size = parseInt(out.split(/\s+/)[0]);
+@@ -23,7 +24,7 @@ function getDbSizeKB() {
+ 
+ function getBlockHeight() {
+   try {
+-    const out = execSync("curl -s localhost:26657/status", { stdio: 'pipe' }).toString();
++    const out = execSync(`curl -s ${CONFIG.NODE.replace(/^tcp:\/\//, "http://")}/status`, { stdio: 'pipe' }).toString();
+     const json = JSON.parse(out);
+     return parseInt(json.result.sync_info.latest_block_height);
+   } catch (e) {
+@@ -33,7 +34,7 @@ function getBlockHeight() {
+ 
+ function getTxHash(docId) {
+   try {
+-    const out = execSync(`pramaand query txs --query "document.registered.doc_id='${docId}'" -o json`, { stdio: 'pipe' }).toString();
++    const out = execSync(`${CONFIG.BINARY} query txs --query "document.registered.doc_id='${docId}'" --home ${CONFIG.HOME} --node ${CONFIG.NODE} -o json`, { stdio: 'pipe' }).toString();
+     const json = JSON.parse(out);
+     if (json.txs && json.txs.length > 0) {
+       return json.txs[0].txhash;
+@@ -46,9 +47,16 @@ function getTxHash(docId) {
+ 
+ async function runTrueStressTest() {
+   console.log("🚀 Initiating JSON-Logging API Stress Test (100 Documents)...");
+-  
+-  const testIssuerAddress = "pramaan1f3j7dvmrewf5ezgm3s46rdk775f8jmgu2aa7sl"; 
+-  const testIssuerName = "issuer_ca582f16"; 
++
++  // Provision a real issuer through the canonical wallet service — never
++  // hardcode a keyring/signer name for a test fixture.
++  const testIssuer = await createIssuer();
++  if (!testIssuer.success) {
++    console.error("❌ Could not provision a test issuer:", testIssuer.error);
++    process.exit(1);
++  }
++  const testIssuerAddress = testIssuer.address;
++  const testWalletId = testIssuer.walletId;
+ 
+   let successCount = 0;
+   let failCount = 0;
+@@ -81,7 +89,7 @@ async function runTrueStressTest() {
+       metadata: { course: "B.Tech", institute: "MetaRealm", year: "2026", grade: "O" },
+       type: "education",
+       issuerAddress: testIssuerAddress,
+-      issuerName: testIssuerName
++      walletId: testWalletId
+     };
+ 
+     const sizeBefore = getDbSizeKB();
+diff --git a/frontend/src/app/authority/page.tsx b/frontend/src/app/authority/page.tsx
+index 1dae931..241b0b2 100644
+--- a/frontend/src/app/authority/page.tsx
++++ b/frontend/src/app/authority/page.tsx
+@@ -1,10 +1,11 @@
+ "use client";
++import { API_URL } from "@/src/lib/config";
+ 
+ import { useState, useEffect } from "react";
+ 
+ export default function AuthorityPage() {
+     const [created, setCreated] = useState<any>(null);
+-    const [login, setLogin] = useState({ name: "", passphrase: "" });
++    const [login, setLogin] = useState({ walletId: "", passphrase: "" });
+     const [authority, setAuthority] = useState<any>(null);
+     const [activeValidators, setActiveValidators] = useState<string[]>([]);
+     const [proposals, setProposals] = useState<any[]>([]);
+@@ -20,12 +21,12 @@ export default function AuthorityPage() {
+         const fetchData = async () => {
+             try {
+                 // Fetch Active Validators (just addresses)
+-                const vRes = await fetch("http://localhost:4000/validators");
++                const vRes = await fetch(`${API_URL}/validators`);
+                 const vData = await vRes.json();
+                 setActiveValidators(vData.validators || []);
+ 
+                 // Fetch Proposals (detailed pipeline)
+-                const pRes = await fetch("http://localhost:4000/proposals");
++                const pRes = await fetch(`${API_URL}/proposals`);
+                 const pData = await pRes.json();
+                 setProposals(pData.proposals || []);
+             } catch (e) {
+@@ -39,13 +40,13 @@ export default function AuthorityPage() {
+     }, []);
+ 
+     const createAuthority = async () => {
+-        const res = await fetch("http://localhost:4000/authority/create", { method: "POST" });
++        const res = await fetch(`${API_URL}/authority/create`, { method: "POST" });
+         const data = await res.json();
+         if (data.success) setCreated(data);
+     };
+ 
+     const loginAuthority = async () => {
+-        const res = await fetch("http://localhost:4000/authority/login", {
++        const res = await fetch(`${API_URL}/authority/login`, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+             body: JSON.stringify(login),
+@@ -61,10 +62,10 @@ export default function AuthorityPage() {
+ 
+     const approveValidator = async (proposalId: string) => {
+         if (!authority) return;
+-        const res = await fetch("http://localhost:4000/authority/approve", {
++        const res = await fetch(`${API_URL}/authority/approve`, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+-            body: JSON.stringify({ name: authority.name, proposalId }),
++            body: JSON.stringify({ walletId: authority.walletId, proposalId }),
+         });
+         const data = await res.json();
+         if (data.success) alert("✅ Node Endorsement Broadcasted");
+@@ -93,7 +94,7 @@ export default function AuthorityPage() {
+                         <div className="bg-white border-2 border-[#002147] p-4 flex items-center gap-6 shadow-[4px_4px_0px_#002147]">
+                             <div>
+                                 <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Master Identity</p>
+-                                <p className="text-sm font-mono font-bold text-[#002147]">{authority.name}</p>
++                                <p className="text-sm font-mono font-bold text-[#002147]">{authority.address}</p>
+                             </div>
+                             <button onClick={logout} className="bg-red-50 text-red-600 border border-red-200 px-4 py-1.5 text-xs font-black uppercase hover:bg-red-600 hover:text-white transition-all">Log_Out</button>
+                         </div>
+@@ -121,7 +122,7 @@ export default function AuthorityPage() {
+                             <div className="bg-white border-2 border-[#002147] p-8 shadow-[8px_8px_0px_#F1F5F9]">
+                                 <h2 className="text-xs font-black text-[#002147] uppercase tracking-[0.2em] mb-6">Authentication</h2>
+                                 <div className="space-y-4">
+-                                    <input placeholder="AUTHORITY_ID" className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" onChange={(e) => setLogin({ ...login, name: e.target.value })} />
++                                    <input placeholder="WALLET_ID" className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" onChange={(e) => setLogin({ ...login, walletId: e.target.value })} />
+                                     <input placeholder="PASSPHRASE" type="password" className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" onChange={(e) => setLogin({ ...login, passphrase: e.target.value })} />
+                                     <button onClick={loginAuthority} className="w-full bg-[#002147] text-white py-5 font-black uppercase text-xs tracking-widest hover:bg-black transition-all">Connect</button>
+                                 </div>
+diff --git a/frontend/src/app/education/moe-portal/page.tsx b/frontend/src/app/education/moe-portal/page.tsx
+index 3d4799c..0166ba6 100644
+--- a/frontend/src/app/education/moe-portal/page.tsx
++++ b/frontend/src/app/education/moe-portal/page.tsx
+@@ -1,4 +1,5 @@
+ "use client";
++import { API_URL } from "@/src/lib/config";
+ 
+ import { useEffect, useState, useMemo } from "react";
+ 
+@@ -14,21 +15,21 @@ export default function MoEPortal() {
+     const authorities = {
+         MOE: {
+             address: "pramaan12hmg4am3n2z54x47dy30nafky4x0vkg64engx6",
+-            keyName: "auth_f57a0788",
++            walletId: "auth_f57a0788",
+             label: "Ministry of Education",
+             short: "MOE",
+             accent: "#B45309",
+         },
+         UGC: {
+             address: "pramaan1u94h7aklyydzwndkq5fshal3wm7qqa8je9avex",
+-            keyName: "auth_9df50fb2",
++            walletId: "auth_9df50fb2",
+             label: "University Grants Commission",
+             short: "UGC",
+             accent: "#1D4ED8",
+         },
+         NAAC: {
+             address: "pramaan1sf5hjylufz3r4mkkxk0cgypnc6a82xu58f8g8q",
+-            keyName: "auth_cd1c2ced",
++            walletId: "auth_cd1c2ced",
+             label: "National Assessment & Accreditation",
+             short: "NAAC",
+             accent: "#065F46",
+@@ -39,7 +40,7 @@ export default function MoEPortal() {
+         setVerifying(true);
+         try {
+             const addr = authorities[activeAuth].address;
+-            const res = await fetch(`http://localhost:4000/authority/details?address=${addr}`);
++            const res = await fetch(`${API_URL}/authority/details?address=${addr}`);
+             const data = await res.json();
+             if (data.success) setAuthorityInfo(data.identity);
+         } catch (e) { console.error("Authority verification failed", e); }
+@@ -48,11 +49,11 @@ export default function MoEPortal() {
+ 
+     const fetchProposals = async () => {
+         try {
+-            const pRes = await fetch("http://localhost:4000/proposals");
++            const pRes = await fetch(`${API_URL}/proposals`);
+             const pData = await pRes.json();
+             const rawProposals = pData.proposals || [];
+ 
+-            const vRes = await fetch("http://localhost:4000/validators");
++            const vRes = await fetch(`${API_URL}/validators`);
+             const vData = await vRes.json();
+             const liveValidators = vData.validators || [];
+ 
+@@ -70,12 +71,15 @@ export default function MoEPortal() {
+ 
+     const approveProposal = async (proposalId: string) => {
+         setLoading(true);
+-        const keyName = authorities[activeAuth].keyName;
++        const walletId = authorities[activeAuth].walletId;
+         try {
+-            const res = await fetch("http://localhost:4000/authority/approve", {
++            const res = await fetch(`${API_URL}/authority/approve`, {
+                 method: "POST",
+                 headers: { "Content-Type": "application/json" },
+-                body: JSON.stringify({ name: keyName, proposalId }),
++                body: JSON.stringify({
++                    walletId,
++                    proposalId
++                })
+             });
+             const data = await res.json();
+             if (data.success) {
+@@ -523,7 +527,7 @@ function ProposalCard({ p, activeAuth, loading, onApprove, authorities }: any) {
+ 
+     useEffect(() => {
+         if (isActive) {
+-            fetch(`http://localhost:4000/issuers/${p.address}`)
++            fetch(`${API_URL}/issuers/${p.address}`)
+                 .then(r => r.json())
+                 .then(d => setIssuers(d.issuers || []))
+                 .catch(console.error);
+diff --git a/frontend/src/app/education/registrar-console/page.tsx b/frontend/src/app/education/registrar-console/page.tsx
+index 7d2ab2e..d5b4f4e 100644
+--- a/frontend/src/app/education/registrar-console/page.tsx
++++ b/frontend/src/app/education/registrar-console/page.tsx
+@@ -1,4 +1,5 @@
+ "use client";
++import { API_URL } from "@/src/lib/config";
+ 
+ import { useEffect, useState } from "react";
+ 
+@@ -8,7 +9,7 @@ export default function RegistrarConsole() {
+     const [collegeInfo, setCollegeInfo] = useState<any>(null);
+     const [documents, setDocuments] = useState<any[]>([]);
+     const [loading, setLoading] = useState(false);
+-    const [name, setName] = useState("");
++    const [walletId, setWalletId] = useState("");
+     const [passphrase, setPassphrase] = useState("");
+     const [created, setCreated] = useState<any>(null);
+ 
+@@ -31,18 +32,18 @@ export default function RegistrarConsole() {
+             try {
+                 if (!session?.address) return;
+ 
+-                const r1 = await fetch("http://localhost:4000/issuers");
++                const r1 = await fetch(`${API_URL}/issuers`);
+                 const d1 = await r1.json();
+                 const basic = d1.issuers.find((i: any) => i.address === session.address);
+                 if (!basic) return;
+ 
+                 const validatorAddress = basic.validator;
+ 
+-                const r2 = await fetch(`http://localhost:4000/issuers/${validatorAddress}`);
++                const r2 = await fetch(`${API_URL}/issuers/${validatorAddress}`);
+                 const d2 = await r2.json();
+                 const dept = d2.issuers.find((i: any) => i.address === session.address);
+ 
+-                const r3 = await fetch("http://localhost:4000/proposals");
++                const r3 = await fetch(`${API_URL}/proposals`);
+                 const d3 = await r3.json();
+                 const proposal = d3.proposals.find((p: any) => p.applicant === validatorAddress);
+ 
+@@ -61,7 +62,7 @@ export default function RegistrarConsole() {
+ 
+     useEffect(() => {
+         if (!issuerInfo) return;
+-        fetch(`http://localhost:4000/documents?issuer=${issuerInfo.address}`)
++        fetch(`${API_URL}/documents?issuer=${issuerInfo.address}`)
+             .then(r => r.json())
+             .then(d => setDocuments(d.documents || []));
+     }, [issuerInfo]);
+@@ -71,7 +72,7 @@ export default function RegistrarConsole() {
+         setLoading(true);
+         const docId = `CERT-${Math.floor(10000000 + Math.random() * 90000000)}`;
+         try {
+-            const res = await fetch("http://localhost:4000/issuer/docreg", {
++            const res = await fetch(`${API_URL}/issuer/docreg`, {
+                 method: "POST",
+                 headers: { "Content-Type": "application/json" },
+                 body: JSON.stringify({
+@@ -79,7 +80,7 @@ export default function RegistrarConsole() {
+                     owner: education.owner,
+                     metadata: education,
+                     type: "education",
+-                    issuerName: session.name,
++                    walletId: session.walletId,
+                     issuerAddress: session.address,
+                 }),
+             });
+@@ -92,10 +93,10 @@ export default function RegistrarConsole() {
+     };
+ 
+     const handleLogin = async () => {
+-        const res = await fetch("http://localhost:4000/issuer/login", {
++        const res = await fetch(`${API_URL}/issuer/login`, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+-            body: JSON.stringify({ name, passphrase }),
++            body: JSON.stringify({ walletId, passphrase }),
+         });
+         const data = await res.json();
+         if (data.success) {
+@@ -172,8 +173,8 @@ export default function RegistrarConsole() {
+                                 <label style={labelStyle}>Username</label>
+                                 <input
+                                     type="text"
+-                                    placeholder="Enter your username"
+-                                    onChange={e => setName(e.target.value)}
++                                    placeholder="Enter your wallet ID"
++                                    onChange={e => setWalletId(e.target.value)}
+                                     style={inputStyle}
+                                 />
+                             </div>
+@@ -207,7 +208,7 @@ export default function RegistrarConsole() {
+                             </button>
+                             <button
+                                 onClick={async () => {
+-                                    const res = await fetch("http://localhost:4000/issuer/create", { method: "POST" });
++                                    const res = await fetch(`${API_URL}/issuer/create`, { method: "POST" });
+                                     const data = await res.json();
+                                     if (data.success) setCreated(data);
+                                 }}
+@@ -288,7 +289,7 @@ export default function RegistrarConsole() {
+                             }}>
+                                 <span style={{ width: 7, height: 7, borderRadius: "50%", backgroundColor: "#059669", display: "inline-block" }} />
+                                 <span style={{ fontSize: 12, fontWeight: 600, color: "#065F46" }}>
+-                                    {issuerInfo?.coordinator || session.name}
++                                    {issuerInfo?.coordinator || session.walletId}
+                                 </span>
+                             </div>
+                             <button onClick={handleLogout} style={{
+diff --git a/frontend/src/app/education/student-locker/page.tsx b/frontend/src/app/education/student-locker/page.tsx
+index 38e8c3a..1c5697a 100644
+--- a/frontend/src/app/education/student-locker/page.tsx
++++ b/frontend/src/app/education/student-locker/page.tsx
+@@ -1,4 +1,5 @@
+ "use client";
++import { API_URL } from "@/src/lib/config";
+ 
+ import { useEffect, useState } from "react";
+ import { Html5QrcodeScanner } from "html5-qrcode";
+@@ -25,13 +26,13 @@ type PreviousDoc = {
+ 
+ type Session = {
+   address: string;
+-  name: string;
++  walletId: string;
+ };
+ 
+ export default function UserPage() {
+   const [session, setSession] = useState<Session | null>(null);
+   const [documents, setDocuments] = useState<any[]>([]);
+-  const [name, setName] = useState("");
++  const [walletId, setWalletId] = useState("");
+   const [passphrase, setPassphrase] = useState("");
+   const [created, setCreated] = useState<any>(null);
+   const [selectedTx, setSelectedTx] = useState<any>(null);
+@@ -57,10 +58,10 @@ export default function UserPage() {
+ 
+   useEffect(() => {
+     if (!session) return;
+-    fetch(`http://localhost:4000/users/documents/${session.address}`)
++    fetch(`${API_URL}/users/documents/${session.address}`)
+       .then(r => r.json())
+       .then(d => setDocuments(d.documents || []));
+-    fetch(`http://localhost:4000/users/previously-owned/${session.address}`)
++    fetch(`${API_URL}/users/previously-owned/${session.address}`)
+       .then(r => r.json())
+       .then(d => setPreviousDocs(d.documents || []));
+   }, [session]);
+@@ -71,7 +72,7 @@ export default function UserPage() {
+     const fetchRequests = async () => {
+       try {
+         const res = await fetch(
+-          `http://localhost:4000/verification/pending/${session.address}`
++          `${API_URL}/verification/pending/${session.address}`
+         );
+         const data = await res.json();
+         setPendingRequests(data.requests || []);
+@@ -91,7 +92,7 @@ export default function UserPage() {
+   useEffect(() => {
+     if (!documents.length) return;
+     documents.forEach(doc => {
+-      fetch(`http://localhost:4000/documents/full-history/${doc.id}`)
++      fetch(`${API_URL}/documents/full-history/${doc.id}`)
+         .then(r => r.json())
+         .then(d => setHistoryMap(prev => ({ ...prev, [doc.id]: d.timeline || [] })));
+     });
+@@ -127,23 +128,23 @@ export default function UserPage() {
+   useEffect(() => {
+     if (!session) return;
+ 
+-    fetch(`http://localhost:4000/verification/history/${session.address}`)
++    fetch(`${API_URL}/verification/history/${session.address}`)
+       .then(r => r.json())
+       .then(d => setHistory(d.history || []));
+   }, [session]);
+ 
+   const openTx = async (hash: string) => {
+-    const res = await fetch(`http://localhost:4000/tx/${hash}`);
++    const res = await fetch(`${API_URL}/tx/${hash}`);
+     const data = await res.json();
+     setSelectedTx(data);
+     setShowTx(true);
+   };
+ 
+   const handleLogin = async () => {
+-    const res = await fetch("http://localhost:4000/users/login", {
++    const res = await fetch(`${API_URL}/users/login`, {
+       method: "POST",
+       headers: { "Content-Type": "application/json" },
+-      body: JSON.stringify({ name, passphrase }),
++      body: JSON.stringify({ walletId, passphrase }),
+     });
+     const data = await res.json();
+     if (data.success) {
+@@ -219,7 +220,7 @@ export default function UserPage() {
+       }
+ 
+       // 🔥 CALL BACKEND
+-      const res = await fetch("http://localhost:4000/verification/approve", {
++      const res = await fetch(`${API_URL}/verification/approve`, {
+         method: "POST",
+         headers: {
+           "Content-Type": "application/json"
+@@ -228,7 +229,7 @@ export default function UserPage() {
+           nonce: request.nonce,
+           owner: session.address,
+           note: verificationNote,
+-          userName: session.name,
++          walletId: session.walletId,
+           docId: request.docId,
+         })
+       });
+@@ -285,9 +286,9 @@ export default function UserPage() {
+                 <p style={{ fontSize: 12, color: "#64748B", margin: "0 0 20px" }}>Access your documents and certificates.</p>
+                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                   <div>
+-                    <label style={labelStyle}>Username</label>
+-                    <input placeholder="Enter username" style={inputStyle} value={name}
+-                      onChange={e => setName(e.target.value)} />
++                    <label style={labelStyle}>Wallet ID</label>
++                    <input placeholder="Enter wallet ID" style={inputStyle} value={walletId}
++                      onChange={e => setWalletId(e.target.value)} />
+                   </div>
+                   <div>
+                     <label style={labelStyle}>Password</label>
+@@ -312,7 +313,7 @@ export default function UserPage() {
+                 <p style={{ fontSize: 12, color: "#64748B", margin: "0 0 20px" }}>Generate a new identity on the Pramaan network.</p>
+                 <button
+                   onClick={async () => {
+-                    const res = await fetch("http://localhost:4000/users/create", { method: "POST" });
++                    const res = await fetch(`${API_URL}/users/create`, { method: "POST" });
+                     const data = await res.json();
+                     if (data.success) setCreated(data);
+                   }}
+@@ -331,7 +332,7 @@ export default function UserPage() {
+                   }}>
+                     <p style={{ fontSize: 10, fontWeight: 700, color: "#065F46", margin: "0 0 8px", letterSpacing: "0.06em" }}>CREDENTIALS GENERATED — SAVE THESE NOW</p>
+                     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+-                      {[["Name", created.name], ["Address", created.address], ["Password", created.passphrase]].map(([k, v]) => (
++                      {[["Wallet ID", created.walletId], ["Address", created.address], ["Password", created.passphrase]].map(([k, v]) => (
+                         <div key={k}>
+                           <p style={{ fontSize: 10, color: "#94A3B8", margin: "0 0 1px", fontWeight: 600 }}>{k}</p>
+                           <p style={{ fontSize: 11, fontFamily: "monospace", color: "#065F46", margin: 0, wordBreak: "break-all" }}>{v}</p>
+@@ -821,10 +822,10 @@ export default function UserPage() {
+                             />
+                             <button
+                               onClick={async () => {
+-                                const res = await fetch("http://localhost:4000/users/transfer", {
++                                const res = await fetch(`${API_URL}/users/transfer`, {
+                                   method: "POST",
+                                   headers: { "Content-Type": "application/json" },
+-                                  body: JSON.stringify({ id: d.id, newOwner: newOwnerMap[d.id], userName: session.name }),
++                                  body: JSON.stringify({ id: d.id, newOwner: newOwnerMap[d.id], walletId: session.walletId }),
+                                 });
+                                 const data = await res.json();
+                                 if (data.success) {
+diff --git a/frontend/src/app/education/university-node/page.tsx b/frontend/src/app/education/university-node/page.tsx
+index c7de847..fd998b9 100644
+--- a/frontend/src/app/education/university-node/page.tsx
++++ b/frontend/src/app/education/university-node/page.tsx
+@@ -1,10 +1,11 @@
+ "use client";
++import { API_URL } from "@/src/lib/config";
+ 
+ import { useState, useEffect } from "react";
+ 
+ export default function UniversityNode() {
+     const [created, setCreated] = useState<any>(null);
+-    const [login, setLogin] = useState({ name: "", passphrase: "" });
++    const [login, setLogin] = useState({ walletId: "", passphrase: "" });
+     const [validator, setValidator] = useState<any>(null);
+     const [domain, setDomain] = useState("education");
+ 
+@@ -40,10 +41,10 @@ export default function UniversityNode() {
+ 
+     const fetchData = async () => {
+         try {
+-            const vRes = await fetch("http://localhost:4000/validators");
++            const vRes = await fetch(`${API_URL}/validators`);
+             const vData = await vRes.json();
+             setValidators(vData.validators || []);
+-            const pRes = await fetch("http://localhost:4000/proposals");
++            const pRes = await fetch(`${API_URL}/proposals`);
+             const pData = await pRes.json();
+             setAllProposals(pData.proposals || []);
+         } catch (e) { console.error("Sync error:", e); }
+@@ -57,7 +58,7 @@ export default function UniversityNode() {
+ 
+     useEffect(() => {
+         if (validator && isNodeActive) {
+-            fetch(`http://localhost:4000/issuers/${validator.address}`)
++            fetch(`${API_URL}/issuers/${validator.address}`)
+                 .then(r => r.json())
+                 .then(d => setIssuers(d.issuers || []));
+         }
+@@ -65,20 +66,20 @@ export default function UniversityNode() {
+ 
+     useEffect(() => {
+         if (selectedIssuer) {
+-            fetch(`http://localhost:4000/documents?issuer=${selectedIssuer.address}`)
++            fetch(`${API_URL}/documents?issuer=${selectedIssuer.address}`)
+                 .then(r => r.json())
+                 .then(d => setIssuerDocs(d.documents || []));
+         }
+     }, [selectedIssuer]);
+ 
+     const createValidator = async () => {
+-        const res = await fetch("http://localhost:4000/validator/create", { method: "POST" });
++        const res = await fetch(`${API_URL}/validator/create`, { method: "POST" });
+         const data = await res.json();
+         if (data.success) setCreated(data);
+     };
+ 
+     const loginValidator = async () => {
+-        const res = await fetch("http://localhost:4000/validator/login", {
++        const res = await fetch(`${API_URL}/validator/login`, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+             body: JSON.stringify(login),
+@@ -94,10 +95,14 @@ export default function UniversityNode() {
+         if (!metadata.moniker || !metadata.website) return alert("University name and website are required.");
+         setLoading(true);
+         try {
+-            const res = await fetch("http://localhost:4000/validator/apply", {
++            const res = await fetch(`${API_URL}/validator/apply`, {
+                 method: "POST",
+                 headers: { "Content-Type": "application/json" },
+-                body: JSON.stringify({ name: validator.name, domain, data: JSON.stringify(metadata) }),
++                body: JSON.stringify({
++                    walletId: validator.walletId,
++                    domain,
++                    data: JSON.stringify(metadata)
++                })
+             });
+             const data = await res.json();
+             if (data.success) fetchData();
+@@ -106,10 +111,10 @@ export default function UniversityNode() {
+     };
+ 
+     const activateValidator = async (proposalId: string) => {
+-        const res = await fetch("http://localhost:4000/validator/activate", {
++        const res = await fetch(`${API_URL}/validator/activate`, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+-            body: JSON.stringify({ name: validator.name, proposalId }),
++            body: JSON.stringify({ walletId: validator.walletId, proposalId }),
+         });
+         const data = await res.json();
+         if (data.success) alert("Node activated successfully.");
+@@ -124,11 +129,11 @@ export default function UniversityNode() {
+         };
+         setLoading(true);
+         try {
+-            const res = await fetch("http://localhost:4000/validator/add-issuer", {
++            const res = await fetch(`${API_URL}/validator/add-issuer`, {
+                 method: "POST",
+                 headers: { "Content-Type": "application/json" },
+                 body: JSON.stringify({
+-                    validatorName: validator.name,
++                    walletId: validator.walletId,
+                     issuerAddress,
+                     domain: activeDomain,
+                     metadata: JSON.stringify(issuerMetadata)
+@@ -244,9 +249,9 @@ export default function UniversityNode() {
+                                 </p>
+                                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                                     <input
+-                                        placeholder="Node name / moniker"
++                                        placeholder="Wallet ID"
+                                         style={inputStyle}
+-                                        onChange={e => setLogin({ ...login, name: e.target.value })}
++                                        onChange={e => setLogin({ ...login, walletId: e.target.value })}
+                                     />
+                                     <input
+                                         type="password"
+@@ -323,10 +328,10 @@ export default function UniversityNode() {
+                                     display: "flex", alignItems: "center", justifyContent: "center",
+                                     fontSize: 11, fontWeight: 700, color: "#fff"
+                                 }}>
+-                                    {validator.name?.[0]?.toUpperCase() || "U"}
++                                    {validator.walletId?.[0]?.toUpperCase() || "U"}
+                                 </div>
+                                 <span style={{ fontSize: 12, fontWeight: 600, color: "#0F172A", fontFamily: "monospace" }}>
+-                                    {validator.name}
++                                    {validator.address}
+                                 </span>
+                             </div>
+                             <button onClick={() => { localStorage.removeItem("validator"); setValidator(null); }} style={{
+diff --git a/frontend/src/app/issuer/page.tsx b/frontend/src/app/issuer/page.tsx
+index b13416a..684c4fc 100644
+--- a/frontend/src/app/issuer/page.tsx
++++ b/frontend/src/app/issuer/page.tsx
+@@ -1,4 +1,5 @@
+ "use client";
++import { API_URL } from "@/src/lib/config";
+ 
+ import { useEffect, useState } from "react";
+ 
+@@ -8,7 +9,7 @@ export default function IssuerPage() {
+   const [documents, setDocuments] = useState<any[]>([]);
+   const [loading, setLoading] = useState(false);
+   const [created, setCreated] = useState<any>(null);
+-  const [name, setName] = useState("");
++  const [walletId, setWalletId] = useState("");
+   const [passphrase, setPassphrase] = useState("");
+   const [selectedTx, setSelectedTx] = useState<any>(null);
+   const [showTx, setShowTx] = useState(false);
+@@ -39,7 +40,7 @@ export default function IssuerPage() {
+ 
+   useEffect(() => {
+     if (!session) return;
+-    fetch("http://localhost:4000/issuers")
++    fetch(`${API_URL}/issuers`)
+       .then((r) => r.json())
+       .then((d) => {
+         const found = d.issuers.find((i: any) => i.address === session.address);
+@@ -49,7 +50,7 @@ export default function IssuerPage() {
+ 
+   useEffect(() => {
+     if (!issuerInfo) return;
+-    fetch(`http://localhost:4000/documents?issuer=${issuerInfo.address}`)
++    fetch(`${API_URL}/documents?issuer=${issuerInfo.address}`)
+       .then((r) => r.json())
+       .then((d) => setDocuments(d.documents || []));
+   }, [issuerInfo]);
+@@ -57,7 +58,7 @@ export default function IssuerPage() {
+   useEffect(() => {
+     if (!documents.length) return;
+     documents.forEach((doc) => {
+-      fetch(`http://localhost:4000/documents/full-history/${doc.id}`)
++      fetch(`${API_URL}/documents/full-history/${doc.id}`)
+         .then((r) => r.json())
+         .then((d) => {
+           setHistoryMap((prev) => ({ ...prev, [doc.id]: d.timeline || [] }));
+@@ -87,7 +88,7 @@ export default function IssuerPage() {
+     }
+     try {
+       const docId = generateDocId();
+-      const res = await fetch("http://localhost:4000/issuer/docreg", {
++      const res = await fetch(`${API_URL}/issuer/docreg`, {
+         method: "POST",
+         headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({
+@@ -95,7 +96,7 @@ export default function IssuerPage() {
+           owner,
+           metadata,
+           type: issuerInfo.domain === "land_property" ? "land_property" : issuerInfo.domain,
+-          issuerName: session.name,
++          walletId: session.walletId,
+           issuerAddress: session.address,
+         }),
+       });
+@@ -109,7 +110,7 @@ export default function IssuerPage() {
+   };
+ 
+   const openTx = async (hash: string) => {
+-    const res = await fetch(`http://localhost:4000/tx/${hash}`);
++    const res = await fetch(`${API_URL}/tx/${hash}`);
+     const data = await res.json();
+     setSelectedTx(data);
+     setShowTx(true);
+@@ -157,10 +158,10 @@ export default function IssuerPage() {
+               <h2 className="text-xs font-black text-[#002147] uppercase tracking-[0.2em] mb-4">Command Login</h2>
+               <div className="space-y-4">
+                 <input
+-                  placeholder="Issuer Name"
++                  placeholder="Wallet ID"
+                   className="w-full bg-slate-50 border-2 border-slate-100 p-4 text-sm font-bold outline-none focus:border-[#002147]"
+-                  value={name}
+-                  onChange={(e) => setName(e.target.value)}
++                  value={walletId}
++                  onChange={(e) => setWalletId(e.target.value)}
+                 />
+                 <input
+                   placeholder="Passphrase"
+@@ -172,13 +173,13 @@ export default function IssuerPage() {
+                 <div className="grid grid-cols-2 gap-4 pt-2">
+                   <button
+                     onClick={async () => {
+-                      const res = await fetch("http://localhost:4000/issuer/login", {
++                      const res = await fetch(`${API_URL}/issuer/login`, {
+                         method: "POST",
+                         headers: { "Content-Type": "application/json" },
+-                        body: JSON.stringify({ name, passphrase }),
++                        body: JSON.stringify({ walletId, passphrase }),
+                       });
+                       const data = await res.json();
+-                      if (data.success) { setSession(data); localStorage.setItem("issuer", JSON.stringify(data)); } 
++                      if (data.success) { setSession(data); localStorage.setItem("issuer", JSON.stringify(data)); }
+                       else alert("Login failed");
+                     }}
+                     className="bg-[#002147] text-white py-4 font-black uppercase text-[10px] tracking-widest hover:bg-black transition-all"
+@@ -187,7 +188,7 @@ export default function IssuerPage() {
+                   </button>
+                   <button
+                     onClick={async () => {
+-                      const res = await fetch("http://localhost:4000/issuer/create", { method: "POST" });
++                      const res = await fetch(`${API_URL}/issuer/create`, { method: "POST" });
+                       const data = await res.json();
+                       if (data.success) setCreated(data);
+                     }}
+diff --git a/frontend/src/app/users/page.tsx b/frontend/src/app/users/page.tsx
+index 160f717..a9b7fb2 100644
+--- a/frontend/src/app/users/page.tsx
++++ b/frontend/src/app/users/page.tsx
+@@ -1,4 +1,5 @@
+ "use client";
++import { API_URL } from "@/src/lib/config";
+ 
+ import { useEffect, useState } from "react";
+ 
+@@ -21,13 +22,13 @@ type PreviousDoc = {
+ 
+ type Session = {
+   address: string;
+-  name: string;
++  walletId: string;
+ };
+ 
+ export default function UserPage() {
+   const [session, setSession] = useState<Session | null>(null);
+   const [documents, setDocuments] = useState<any[]>([]);
+-  const [name, setName] = useState("");
++  const [walletId, setWalletId] = useState("");
+   const [passphrase, setPassphrase] = useState("");
+   const [created, setCreated] = useState<any>(null);
+   const [selectedTx, setSelectedTx] = useState<any>(null);
+@@ -46,11 +47,11 @@ export default function UserPage() {
+ 
+   useEffect(() => {
+     if (!session) return;
+-    fetch(`http://localhost:4000/users/documents/${session.address}`)
++    fetch(`${API_URL}/users/documents/${session.address}`)
+       .then((r) => r.json())
+       .then((d) => setDocuments(d.documents || []));
+ 
+-    fetch(`http://localhost:4000/users/previously-owned/${session.address}`)
++    fetch(`${API_URL}/users/previously-owned/${session.address}`)
+       .then((r) => r.json())
+       .then((d) => setPreviousDocs(d.documents || []));
+   }, [session]);
+@@ -58,7 +59,7 @@ export default function UserPage() {
+   useEffect(() => {
+     if (!documents.length) return;
+     documents.forEach((doc) => {
+-      fetch(`http://localhost:4000/documents/full-history/${doc.id}`)
++      fetch(`${API_URL}/documents/full-history/${doc.id}`)
+         .then((r) => r.json())
+         .then((d) => {
+           setHistoryMap((prev) => ({ ...prev, [doc.id]: d.timeline || [] }));
+@@ -67,7 +68,7 @@ export default function UserPage() {
+   }, [documents]);
+ 
+   const openTx = async (hash: string) => {
+-    const res = await fetch(`http://localhost:4000/tx/${hash}`);
++    const res = await fetch(`${API_URL}/tx/${hash}`);
+     const data = await res.json();
+     setSelectedTx(data);
+     setShowTx(true);
+@@ -120,11 +121,11 @@ export default function UserPage() {
+               <span className="w-8 h-1 bg-[#002147]" /> Secure Access
+             </h2>
+             <div className="space-y-6">
+-              <input 
+-                placeholder="USER_NAME" 
+-                className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" 
+-                value={name}
+-                onChange={(e) => setName(e.target.value)} 
++              <input
++                placeholder="WALLET_ID"
++                className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]"
++                value={walletId}
++                onChange={(e) => setWalletId(e.target.value)}
+               />
+               <input 
+                 type="password" 
+@@ -135,15 +136,15 @@ export default function UserPage() {
+               />
+               <button 
+                 onClick={async () => {
+-                  const res = await fetch("http://localhost:4000/users/login", {
++                  const res = await fetch(`${API_URL}/users/login`, {
+                     method: "POST",
+                     headers: { "Content-Type": "application/json" },
+-                    body: JSON.stringify({ name, passphrase }),
++                    body: JSON.stringify({ walletId, passphrase }),
+                   });
+                   const data = await res.json();
+-                  if (data.success) { 
+-                    setSession(data); 
+-                    localStorage.setItem("user", JSON.stringify(data)); 
++                  if (data.success) {
++                    setSession(data);
++                    localStorage.setItem("user", JSON.stringify(data));
+                   } else {
+                     alert("Login failed: Authentication protocol rejected credentials.");
+                   }
+@@ -159,7 +160,7 @@ export default function UserPage() {
+             <h3 className="text-sm font-black text-slate-400 uppercase mb-4 tracking-widest italic">Identity Generation</h3>
+             <button
+               onClick={async () => {
+-                const res = await fetch("http://localhost:4000/users/create", { method: "POST" });
++                const res = await fetch(`${API_URL}/users/create`, { method: "POST" });
+                 const data = await res.json(); 
+                 if (data.success) setCreated(data);
+               }}
+@@ -170,7 +171,7 @@ export default function UserPage() {
+             {created && (
+               <div className="mt-6 p-4 bg-white border border-emerald-200 animate-in slide-in-from-top-2">
+                 <div className="text-[10px] font-mono text-emerald-700 space-y-1">
+-                  <div className="font-bold uppercase">Name: {created.name}</div>
++                  <div className="font-bold uppercase">Wallet ID: {created.walletId}</div>
+                   <div className="break-all font-bold opacity-60 italic">Addr: {created.address}</div>
+                   <div className="font-bold">Pass: {created.passphrase}</div>
+                   <div className="text-[9px] mt-2 text-red-500 font-bold border-t border-red-100 pt-2">{created.mnemonic}</div>
+@@ -260,10 +261,10 @@ export default function UserPage() {
+                         />
+                         <button 
+                           onClick={async () => {
+-                            const res = await fetch("http://localhost:4000/users/transfer", {
++                            const res = await fetch(`${API_URL}/users/transfer`, {
+                               method: "POST",
+                               headers: { "Content-Type": "application/json" },
+-                              body: JSON.stringify({ id: d.id, newOwner: newOwnerMap[d.id], userName: session.name }),
++                              body: JSON.stringify({ id: d.id, newOwner: newOwnerMap[d.id], walletId: session.walletId }),
+                             });
+                             const data = await res.json();
+                             if (data.success) { 
+diff --git a/frontend/src/app/validator/page.tsx b/frontend/src/app/validator/page.tsx
+index 9feaf18..a06105f 100644
+--- a/frontend/src/app/validator/page.tsx
++++ b/frontend/src/app/validator/page.tsx
+@@ -1,4 +1,5 @@
+ "use client";
++import { API_URL } from "@/src/lib/config";
+ 
+ import { useState, useEffect } from "react";
+ 
+@@ -11,7 +12,7 @@ type TimelineEvent = {
+ 
+ export default function ValidatorSystem() {
+     const [created, setCreated] = useState<any>(null);
+-    const [login, setLogin] = useState({ name: "", passphrase: "" });
++    const [login, setLogin] = useState({ walletId: "", passphrase: "" });
+     const [validator, setValidator] = useState<any>(null);
+     const [domain, setDomain] = useState("education");
+     const [validators, setValidators] = useState<any[]>([]);
+@@ -44,12 +45,12 @@ export default function ValidatorSystem() {
+         const fetchData = async () => {
+             try {
+                 // Fetch Enriched Validators (includes isLive flag)
+-                const vRes = await fetch("http://localhost:4000/validators");
++                const vRes = await fetch(`${API_URL}/validators`);
+                 const vData = await vRes.json();
+                 setValidators(vData.validators || []);
+ 
+                 // Fetch Proposals for pipeline tracking
+-                const pRes = await fetch("http://localhost:4000/proposals");
++                const pRes = await fetch(`${API_URL}/proposals`);
+                 const pData = await pRes.json();
+                 setAllProposals(pData.proposals || []);
+             } catch (e) { console.error("Sync Error:", e); }
+@@ -61,7 +62,7 @@ export default function ValidatorSystem() {
+ 
+     useEffect(() => {
+         if (validator && isNodeLegallyActivated) {
+-            fetch(`http://localhost:4000/issuers/${validator.address}`)
++            fetch(`${API_URL}/issuers/${validator.address}`)
+                 .then((r) => r.json())
+                 .then((d) => setIssuers(d.issuers || []));
+         }
+@@ -69,20 +70,20 @@ export default function ValidatorSystem() {
+ 
+     useEffect(() => {
+         if (selectedIssuer) {
+-            fetch(`http://localhost:4000/documents?issuer=${selectedIssuer.address}`)
++            fetch(`${API_URL}/documents?issuer=${selectedIssuer.address}`)
+                 .then((r) => r.json())
+                 .then((d) => setIssuerDocs(d.documents || []));
+         }
+     }, [selectedIssuer]);
+ 
+     const createValidator = async () => {
+-        const res = await fetch("http://localhost:4000/validator/create", { method: "POST" });
++        const res = await fetch(`${API_URL}/validator/create`, { method: "POST" });
+         const data = await res.json();
+         if (data.success) setCreated(data);
+     };
+ 
+     const loginValidator = async () => {
+-        const res = await fetch("http://localhost:4000/validator/login", {
++        const res = await fetch(`${API_URL}/validator/login`, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+             body: JSON.stringify(login),
+@@ -95,10 +96,10 @@ export default function ValidatorSystem() {
+     };
+ 
+     const applyValidator = async () => {
+-        const res = await fetch("http://localhost:4000/validator/apply", {
++        const res = await fetch(`${API_URL}/validator/apply`, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+-            body: JSON.stringify({ name: validator.name, domain }),
++            body: JSON.stringify({ walletId: validator.walletId, domain }),
+         });
+         const data = await res.json();
+         if (data.success) alert("✅ Proposal Dispatched");
+@@ -107,10 +108,10 @@ export default function ValidatorSystem() {
+ 
+     const activateValidator = async (proposalId: string) => {
+         try {
+-            const res = await fetch("http://localhost:4000/validator/activate", {
++            const res = await fetch(`${API_URL}/validator/activate`, {
+                 method: "POST",
+                 headers: { "Content-Type": "application/json" },
+-                body: JSON.stringify({ name: validator.name, proposalId }),
++                body: JSON.stringify({ walletId: validator.walletId, proposalId }),
+             });
+             const data = await res.json();
+             if (data.success) alert("🚀 NODE ACTIVATED");
+@@ -119,10 +120,10 @@ export default function ValidatorSystem() {
+     };
+ 
+     const addIssuer = async () => {
+-        const res = await fetch("http://localhost:4000/validator/add-issuer", {
++        const res = await fetch(`${API_URL}/validator/add-issuer`, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+-            body: JSON.stringify({ validatorName: validator.name, issuerAddress, domain: issuerDomain }),
++            body: JSON.stringify({ walletId: validator.walletId, issuerAddress, domain: issuerDomain }),
+         });
+         const data = await res.json();
+         if (data.success) alert("✅ Issuer Provisioned");
+@@ -131,10 +132,10 @@ export default function ValidatorSystem() {
+ 
+     const revokeIssuer = async (addr: string) => {
+         if (!validator || !window.confirm("Revoke Authority?")) return;
+-        const res = await fetch("http://localhost:4000/validator/revoke-issuer", {
++        const res = await fetch(`${API_URL}/validator/revoke-issuer`, {
+             method: "POST",
+             headers: { "Content-Type": "application/json" },
+-            body: JSON.stringify({ validatorName: validator.name, issuerAddress: addr }),
++            body: JSON.stringify({ walletId: validator.walletId, issuerAddress: addr }),
+         });
+         const data = await res.json();
+         if (data.success) alert("✅ Access Terminated");
+@@ -163,7 +164,7 @@ export default function ValidatorSystem() {
+                         <div className="bg-white border-2 border-[#002147] p-4 flex items-center gap-6 shadow-[4px_4px_0px_#002147]">
+                             <div>
+                                 <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">Operator</p>
+-                                <p className="text-sm font-mono font-bold text-[#002147]">{validator.name}</p>
++                                <p className="text-sm font-mono font-bold text-[#002147]">{validator.address}</p>
+                             </div>
+                             <button onClick={logoutValidator} className="bg-red-50 text-red-600 border border-red-100 px-4 py-1.5 text-xs font-black uppercase hover:bg-red-600 hover:text-white transition-all">Log_Out</button>
+                         </div>
+@@ -189,7 +190,7 @@ export default function ValidatorSystem() {
+                             <div className="bg-white border-2 border-[#002147] p-8 shadow-[8px_8px_0px_#F1F5F9]">
+                                 <h2 className="text-lg font-black text-[#002147] mb-6 uppercase flex items-center gap-3"><span className="w-8 h-1 bg-[#002147]" /> Node Authentication</h2>
+                                 <div className="space-y-4">
+-                                    <input placeholder="VALIDATOR_NAME" className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" onChange={(e) => setLogin({ ...login, name: e.target.value })} />
++                                    <input placeholder="WALLET_ID" className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" onChange={(e) => setLogin({ ...login, walletId: e.target.value })} />
+                                     <input placeholder="PASSPHRASE" type="password" className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" onChange={(e) => setLogin({ ...login, passphrase: e.target.value })} />
+                                     <button onClick={loginValidator} className="w-full bg-[#002147] text-white py-5 font-black uppercase text-xs tracking-widest hover:bg-black transition-all">Establish Link</button>
+                                 </div>
+diff --git a/frontend/src/lib/config.ts b/frontend/src/lib/config.ts
+index 4f395c5..846f0dd 100644
+--- a/frontend/src/lib/config.ts
++++ b/frontend/src/lib/config.ts
+@@ -7,7 +7,7 @@ export const RPC_URL = process.env.NEXT_PUBLIC_RPC || "http://localhost:26657";
+ // NEXT_PUBLIC_EDU_AUTHORITIES; the default below is the demo-chain registry.
+ export interface EduAuthority {
+   address: string;
+-  keyName: string;
++  walletId: string;
+   label: string;
+   short: string;
+   accent: string;
+@@ -16,21 +16,21 @@ export interface EduAuthority {
+ const DEFAULT_EDU_AUTHORITIES: Record<string, EduAuthority> = {
+   MOE: {
+     address: "pramaan12hmg4am3n2z54x47dy30nafky4x0vkg64engx6",
+-    keyName: "auth_f57a0788",
++    walletId: "auth_f57a0788",
+     label: "Ministry of Education",
+     short: "MOE",
+     accent: "#B45309",
+   },
+   UGC: {
+     address: "pramaan1u94h7aklyydzwndkq5fshal3wm7qqa8je9avex",
+-    keyName: "auth_9df50fb2",
++    walletId: "auth_9df50fb2",
+     label: "University Grants Commission",
+     short: "UGC",
+     accent: "#1D4ED8",
+   },
+   NAAC: {
+     address: "pramaan1sf5hjylufz3r4mkkxk0cgypnc6a82xu58f8g8q",
+-    keyName: "auth_cd1c2ced",
++    walletId: "auth_cd1c2ced",
+     label: "National Assessment & Accreditation",
+     short: "NAAC",
+     accent: "#065F46",

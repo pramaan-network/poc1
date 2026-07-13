@@ -1,17 +1,22 @@
 # Dependencies
-/node_modules
+node_modules/
 
 # Production build
 /build
 /dist
 
-pramaand/
-.pramaand/
-.pramaand/data/
+# Next.js / Netlify build output
+.next/
+frontend/.next/
+.netlify/
+frontend/.netlify/
+
+# Blockchain binary and node home (never commit)
 pramaand
 ./pramaand
-.pramaand/keyring-test/
-.pramaand/keyring-files/
+pramaand/
+.pramaand/
+backend/.pramaand/
 
 # Environment variables (CRITICAL)
 .env
@@ -21,6 +26,9 @@ pramaand
 .env.production.local
 
 # Logs
+logs/
+backend/logs/
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -46,5 +54,8 @@ Thumbs.db
 # TypeScript
 *.tsbuildinfo
 
-# Misc
-*.log.pramaand/data/
+# Transaction scratch files produced by auth.sh / fund.sh
+tx.json
+tx1.json
+tx2.json
+tx_final.json

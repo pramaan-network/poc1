@@ -12,10 +12,11 @@ read -p "🏢 Enter Full Legal Name: " AUTH_FN
 read -p "⚖️  Trust Tier (T1/T2): " AUTH_V
 read -p "🌐 Official URL: " AUTH_URL
 
-# ---- FIXED CONFIG ----
-HOME_DIR="/app/.pramaand"
-CHAIN_ID="pramaan"
-KEYRING="file"
+# ---- CONFIG (env-overridable; defaults describe the in-container chain) ----
+HOME_DIR="${PRAMAAN_HOME:-/app/.pramaand}"
+CHAIN_ID="${PRAMAAN_CHAIN_ID:-pramaan}"
+KEYRING="${PRAMAAN_KEYRING_BACKEND:-file}"
+FEES="${PRAMAAN_FEES:-1000stake}"
 TS=$(date +%s)
 
 # ---- CONSTRUCT METADATA ----
@@ -30,7 +31,7 @@ pramaand tx authority add-authority \
   --role AUTHORITY \
   --from root \
   --chain-id $CHAIN_ID \
-  --fees 1000stake \
+  --fees "$FEES" \
   --note "$METADATA" \
   --generate-only \
   --keyring-backend $KEYRING \

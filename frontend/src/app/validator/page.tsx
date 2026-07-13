@@ -1,4 +1,5 @@
 "use client";
+import { API_URL } from "@/src/lib/config";
 
 import { useState, useEffect } from "react";
 
@@ -11,7 +12,7 @@ type TimelineEvent = {
 
 export default function ValidatorSystem() {
     const [created, setCreated] = useState<any>(null);
-    const [login, setLogin] = useState({ name: "", passphrase: "" });
+    const [login, setLogin] = useState({ walletId: "", passphrase: "" });
     const [validator, setValidator] = useState<any>(null);
     const [domain, setDomain] = useState("education");
     const [validators, setValidators] = useState<any[]>([]);
@@ -44,12 +45,12 @@ export default function ValidatorSystem() {
         const fetchData = async () => {
             try {
                 // Fetch Enriched Validators (includes isLive flag)
-                const vRes = await fetch("http://localhost:4000/validators");
+                const vRes = await fetch(`${API_URL}/validators`);
                 const vData = await vRes.json();
                 setValidators(vData.validators || []);
 
                 // Fetch Proposals for pipeline tracking
-                const pRes = await fetch("http://localhost:4000/proposals");
+                const pRes = await fetch(`${API_URL}/proposals`);
                 const pData = await pRes.json();
                 setAllProposals(pData.proposals || []);
             } catch (e) { console.error("Sync Error:", e); }
@@ -61,7 +62,7 @@ export default function ValidatorSystem() {
 
     useEffect(() => {
         if (validator && isNodeLegallyActivated) {
-            fetch(`http://localhost:4000/issuers/${validator.address}`)
+            fetch(`${API_URL}/issuers/${validator.address}`)
                 .then((r) => r.json())
                 .then((d) => setIssuers(d.issuers || []));
         }
@@ -69,20 +70,20 @@ export default function ValidatorSystem() {
 
     useEffect(() => {
         if (selectedIssuer) {
-            fetch(`http://localhost:4000/documents?issuer=${selectedIssuer.address}`)
+            fetch(`${API_URL}/documents?issuer=${selectedIssuer.address}`)
                 .then((r) => r.json())
                 .then((d) => setIssuerDocs(d.documents || []));
         }
     }, [selectedIssuer]);
 
     const createValidator = async () => {
-        const res = await fetch("http://localhost:4000/validator/create", { method: "POST" });
+        const res = await fetch(`${API_URL}/validator/create`, { method: "POST" });
         const data = await res.json();
         if (data.success) setCreated(data);
     };
 
     const loginValidator = async () => {
-        const res = await fetch("http://localhost:4000/validator/login", {
+        const res = await fetch(`${API_URL}/validator/login`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(login),
@@ -95,10 +96,10 @@ export default function ValidatorSystem() {
     };
 
     const applyValidator = async () => {
-        const res = await fetch("http://localhost:4000/validator/apply", {
+        const res = await fetch(`${API_URL}/validator/apply`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: validator.name, domain }),
+            body: JSON.stringify({ walletId: validator.walletId, domain }),
         });
         const data = await res.json();
         if (data.success) alert("✅ Proposal Dispatched");
@@ -107,10 +108,10 @@ export default function ValidatorSystem() {
 
     const activateValidator = async (proposalId: string) => {
         try {
-            const res = await fetch("http://localhost:4000/validator/activate", {
+            const res = await fetch(`${API_URL}/validator/activate`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: validator.name, proposalId }),
+                body: JSON.stringify({ walletId: validator.walletId, proposalId }),
             });
             const data = await res.json();
             if (data.success) alert("🚀 NODE ACTIVATED");
@@ -119,10 +120,10 @@ export default function ValidatorSystem() {
     };
 
     const addIssuer = async () => {
-        const res = await fetch("http://localhost:4000/validator/add-issuer", {
+        const res = await fetch(`${API_URL}/validator/add-issuer`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ validatorName: validator.name, issuerAddress, domain: issuerDomain }),
+            body: JSON.stringify({ walletId: validator.walletId, issuerAddress, domain: issuerDomain }),
         });
         const data = await res.json();
         if (data.success) alert("✅ Issuer Provisioned");
@@ -131,10 +132,10 @@ export default function ValidatorSystem() {
 
     const revokeIssuer = async (addr: string) => {
         if (!validator || !window.confirm("Revoke Authority?")) return;
-        const res = await fetch("http://localhost:4000/validator/revoke-issuer", {
+        const res = await fetch(`${API_URL}/validator/revoke-issuer`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ validatorName: validator.name, issuerAddress: addr }),
+            body: JSON.stringify({ walletId: validator.walletId, issuerAddress: addr }),
         });
         const data = await res.json();
         if (data.success) alert("✅ Access Terminated");
@@ -163,7 +164,7 @@ export default function ValidatorSystem() {
                         <div className="bg-white border-2 border-[#002147] p-4 flex items-center gap-6 shadow-[4px_4px_0px_#002147]">
                             <div>
                                 <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">Operator</p>
-                                <p className="text-sm font-mono font-bold text-[#002147]">{validator.name}</p>
+                                <p className="text-sm font-mono font-bold text-[#002147]">{validator.address}</p>
                             </div>
                             <button onClick={logoutValidator} className="bg-red-50 text-red-600 border border-red-100 px-4 py-1.5 text-xs font-black uppercase hover:bg-red-600 hover:text-white transition-all">Log_Out</button>
                         </div>
@@ -189,7 +190,7 @@ export default function ValidatorSystem() {
                             <div className="bg-white border-2 border-[#002147] p-8 shadow-[8px_8px_0px_#F1F5F9]">
                                 <h2 className="text-lg font-black text-[#002147] mb-6 uppercase flex items-center gap-3"><span className="w-8 h-1 bg-[#002147]" /> Node Authentication</h2>
                                 <div className="space-y-4">
-                                    <input placeholder="VALIDATOR_NAME" className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" onChange={(e) => setLogin({ ...login, name: e.target.value })} />
+                                    <input placeholder="WALLET_ID" className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" onChange={(e) => setLogin({ ...login, walletId: e.target.value })} />
                                     <input placeholder="PASSPHRASE" type="password" className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" onChange={(e) => setLogin({ ...login, passphrase: e.target.value })} />
                                     <button onClick={loginValidator} className="w-full bg-[#002147] text-white py-5 font-black uppercase text-xs tracking-widest hover:bg-black transition-all">Establish Link</button>
                                 </div>

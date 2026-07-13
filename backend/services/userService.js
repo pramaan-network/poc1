@@ -1,97 +1,54 @@
-const { spawn } = require("child_process");
-const { execPromise } = require("../core/executor");
+const { execPromise, cli } = require("../core/executor");
+const { createIdentity, loginIdentity, runSignedTx } = require("../core/keyService");
+const auth = require("./authService");
 const yaml = require("js-yaml");
-const crypto = require("crypto");
 const { fundAddress } = require("../core/provisioner");
+
+// Sign via a shared-session token when present; otherwise fall back to the
+// legacy walletId signer so pre-migration callers keep working.
+async function signBusinessTx({ token, walletId }, args) {
+  if (token) return auth.signByToken(token, args);
+  return runSignedTx(args, { walletId });
+}
 
 
 // 👤 CREATE USER
 exports.createUser = async () => {
-  const name = "user_" + crypto.randomBytes(4).toString("hex");
-  const passphrase = "123456789";
+  const identity = await createIdentity("user", "user");
+  if (!identity.success) {
+    console.error("❌ User key creation failed:", identity.error);
+    return { success: false, error: identity.error };
+  }
 
-  return new Promise((resolve, reject) => {
-    const child = spawn("pramaand", [
-      "keys",
-      "add",
-      name,
-      "--keyring-backend",
-      "file",
-      "--home",
-      "/home/dhaval/edu/.pramaand",
-    ]);
+  let isFunded = false;
+  if (identity.address) {
+    console.log(`🏦 [SYSTEM] Funding user ${identity.address}...`);
+    isFunded = await fundAddress(identity.address);
+  }
 
-    let output = "";
-
-    child.stdout.on("data", (d) => (output += d.toString()));
-    child.stderr.on("data", (d) => (output += d.toString()));
-
-    setTimeout(() => {
-      child.stdin.write(passphrase + "\n");
-      child.stdin.write(passphrase + "\n");
-      child.stdin.end();
-    }, 200);
-
-    child.on("close", async (code) => {
-      if (code !== 0) return reject(output);
-
-      const address = output.match(/address:\s*(\S+)/)?.[1];
-
-      // 🔥 ADD THIS BLOCK (MISSING PART)
-      let isFunded = false;
-      if (address) {
-        console.log(`🏦 [SYSTEM] Funding user ${address}...`);
-        isFunded = await fundAddress(address, "100000stake");
-      }
-
-      resolve({
-        success: true,
-        name,
-        address,
-        passphrase,
-        funded: isFunded
-      });
-    });
-  });
+  return {
+    success: true,
+    walletId: identity.walletId,
+    address: identity.address,
+    passphrase: identity.passphrase,
+    funded: isFunded,
+  };
 };
 
 // 👤 LOGIN USER
-exports.loginUser = async ({ name, passphrase }) => {
-  return new Promise((resolve, reject) => {
-    const child = spawn("pramaand", [
-      "keys",
-      "show",
-      name,
-      "-a",
-      "--keyring-backend",
-      "file",
-      "--home",
-      "/home/dhaval/edu/.pramaand",
-    ]);
-
-    let output = "";
-
-    child.stdout.on("data", (d) => (output += d.toString()));
-
-    child.stdin.write(passphrase + "\n");
-    child.stdin.end();
-
-    child.on("close", (code) => {
-      if (code !== 0) return reject("Login failed");
-
-      resolve({
-        success: true,
-        name,
-        address: output.trim(),
-      });
-    });
-  });
+exports.loginUser = async ({ walletId, passphrase }) => {
+  const res = await loginIdentity(walletId, passphrase);
+  if (!res.success) {
+    console.error(`❌ User login failed for ${walletId}:`, res.error);
+    return { success: false, error: res.error };
+  }
+  return { success: true, walletId: res.walletId, address: res.address };
 };
 
 // 👤 USER DOCUMENTS
 exports.getUserDocuments = async (address) => {
   const out = await execPromise(
-    "pramaand query docreg query-documents"
+    cli("query docreg query-documents")
   );
 
   const parsed = yaml.load(out);
@@ -128,7 +85,7 @@ exports.getUserDocuments = async (address) => {
 
 // 🔥 NEW — PREVIOUSLY OWNED DOCUMENTS (FIXED)
 exports.getPreviouslyOwnedDocs = async (address) => {
-  const transferQuery = `pramaand query txs --query "document_transferred.from='${address}'" -o json`;
+  const transferQuery = cli(`query txs --query "document_transferred.from='${address}'" -o json`);
 
   try {
     const out = await execPromise(transferQuery);
@@ -152,7 +109,7 @@ exports.getPreviouslyOwnedDocs = async (address) => {
 
         try {
           const issueOut = await execPromise(
-            `pramaand query txs --query "document.registered.doc_id='${docId}'" -o json`
+            cli(`query txs --query "document.registered.doc_id='${docId}'" -o json`)
           );
 
           const parsedIssue = JSON.parse(issueOut).txs || [];
@@ -177,54 +134,17 @@ exports.getPreviouslyOwnedDocs = async (address) => {
 };
 
 // 👤 TRANSFER
-exports.transferDocument = async ({ id, newOwner, userName }) => {
-  const passphrase = "123456789";
+exports.transferDocument = async ({ id, newOwner, walletId, token }) => {
+  const res = await signBusinessTx(
+    { token, walletId },
+    ["tx", "docreg", "transfer-document", id, newOwner],
+  );
 
-  return new Promise((resolve) => {
-    const child = spawn("pramaand", [
-      "tx",
-      "docreg",
-      "transfer-document",
-      id,
-      newOwner,
-      "--from",
-      userName,
-      "--chain-id",
-      "pramaan-edu",
-      "--fees",
-      "1000stake",
-      "--keyring-backend",
-      "file",
-      "--home",
-      "/home/dhaval/edu/.pramaand",
-      "-y",
-    ]);
+  if (!res.success) {
+    console.error(`❌ Transfer failed for doc ${id}:`, res.error);
+    return { success: false, error: res.error };
+  }
 
-    let output = "";
-
-    child.stdout.on("data", (d) => (output += d.toString()));
-    child.stderr.on("data", (d) => (output += d.toString()));
-
-    console.log("📤 TRANSFER OUTPUT STREAM:", output);
-
-    child.stdin.write(passphrase + "\n");
-    child.stdin.end();
-
-    child.on("close", (code) => {
-      console.log("✅ TRANSFER EXIT CODE:", code);
-      console.log("📦 FULL OUTPUT:\n", output);
-
-      if (code !== 0) {
-        return resolve({
-          success: false,
-          error: output,
-        });
-      }
-
-      resolve({
-        success: true,
-        result: output,
-      });
-    });
-  });
+  console.log(`✅ Transfer of doc ${id} to ${newOwner} broadcast`);
+  return { success: true, result: res.output };
 };

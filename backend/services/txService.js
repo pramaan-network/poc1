@@ -1,9 +1,9 @@
-const { execPromise } = require("../core/executor");
+const { execPromise, cli } = require("../core/executor");
 const { parseEvent } = require("../core/parser");
 
 // 🔗 GET TX BY HASH
 exports.getTxByHash = async (hash) => {
-  const out = await execPromise(`pramaand query tx ${hash} -o json`);
+  const out = await execPromise(cli(`query tx ${hash} -o json`));
 
   const parsed = JSON.parse(out);
   const tx = parsed.tx_response || parsed;
@@ -39,7 +39,7 @@ exports.getTxByHash = async (hash) => {
 // 🔗 GET TX HASH BY DOC ID
 exports.getTxHashByDocId = async (id) => {
   const out = await execPromise(
-    `pramaand query txs --query "document.registered.doc_id='${id}'" -o json`
+    cli(`query txs --query "document.registered.doc_id='${id}'" -o json`)
   );
 
   const parsed = JSON.parse(out);
@@ -62,7 +62,7 @@ exports.getTxHashByDocId = async (id) => {
 exports.getRecentTxs = async (query) => {
   const limit = Number(query.limit || 10);
 
-  const statusOut = await execPromise("pramaand status");
+  const statusOut = await execPromise(cli("status"));
   const parsed = JSON.parse(statusOut);
 
   let height = Number(parsed?.sync_info?.latest_block_height || 0);
@@ -73,7 +73,7 @@ exports.getRecentTxs = async (query) => {
   while (txs.length < limit && scanned < 50) {
     try {
       const out = await execPromise(
-        `pramaand query txs --query "tx.height=${height}" -o json`
+        cli(`query txs --query "tx.height=${height}" -o json`)
       );
 
       const parsedTx = JSON.parse(out);

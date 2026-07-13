@@ -7,12 +7,13 @@ echo "🚀 PRAMAAN Auto Funding"
 # ---- INPUT (ONLY ADDRESS) ----
 read -p "Enter recipient address: " TO_ADDR
 
-# ---- FIXED CONFIG ----
-AMOUNT="1000000stake"
-HOME_DIR="/app/.pramaand"
-CHAIN_ID="pramaan"
-KEYRING="file"
-PASSWORD="123456789"
+# ---- CONFIG (env-overridable; defaults describe the in-container chain) ----
+AMOUNT="${PRAMAAN_FUND_AMOUNT:-1000000stake}"
+FEES="${PRAMAAN_FEES:-1000stake}"
+HOME_DIR="${PRAMAAN_HOME:-/app/.pramaand}"
+CHAIN_ID="${PRAMAAN_CHAIN_ID:-pramaan}"
+KEYRING="${PRAMAAN_KEYRING_BACKEND:-file}"
+PASSWORD="${PRAMAAN_KEYRING_PASSPHRASE:-123456789}"
 
 # ---- GET MULTISIG ADDRESS ----
 MULTISIG_ADDR=$(printf "%s\n" "$PASSWORD" | pramaand keys show root -a \
@@ -27,7 +28,7 @@ pramaand tx bank send \
   "$TO_ADDR" \
   "$AMOUNT" \
   --chain-id "$CHAIN_ID" \
-  --fees 1000stake \
+  --fees "$FEES" \
   --generate-only \
   --keyring-backend "$KEYRING" \
   --home "$HOME_DIR" > tx.json

@@ -1,4 +1,5 @@
 "use client";
+import { API_URL } from "@/src/lib/config";
 
 import { useEffect, useState } from "react";
 
@@ -18,7 +19,7 @@ export default function Explorer() {
 
   const fetchAll = async () => {
     try {
-      const res = await fetch("http://localhost:4000/explorer/overview");
+      const res = await fetch(`${API_URL}/explorer/overview`);
       const d = await res.json();
       setData(d || {});
     } catch (e) { console.error(e); }
@@ -51,7 +52,7 @@ export default function Explorer() {
     setAuditTrail([]); // Reset trail
 
     try {
-      const historyRes = await fetch(`http://localhost:4000/documents/full-history/${d.id}`);
+      const historyRes = await fetch(`${API_URL}/documents/full-history/${d.id}`);
       const historyData = await historyRes.json();
       setAuditTrail(historyData.timeline || []);
     } catch (e) {
@@ -64,7 +65,7 @@ export default function Explorer() {
       setPanel("block");
       setShowInspector(true);
       setExtra(null);
-      const res = await fetch(`http://localhost:4000/block/${h}`);
+      const res = await fetch(`${API_URL}/block/${h}`);
       const d = await res.json();
       const txList = d.txs && d.txs.length > 0 ? d.txs : (d.block?.data?.txs || []);
       setExtra({ height: h, hash: d.block_id?.hash || "SEALED", time: d.block?.header?.time, txs: txList, isBlock: true });
@@ -72,7 +73,7 @@ export default function Explorer() {
   };
 
   const openTx = async (hash: string) => {
-    const res = await fetch(`http://localhost:4000/tx/${hash}`);
+    const res = await fetch(`${API_URL}/tx/${hash}`);
     const d = await res.json();
     setExtra(d);
     setPanel("tx");

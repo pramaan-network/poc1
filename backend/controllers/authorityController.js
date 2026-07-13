@@ -9,27 +9,11 @@ exports.getAll = async (req, res) => {
   }
 };
 
-exports.create = async (req, res) => {
-  try {
-    const data = await service.createAuthority(req.body);
-    res.json(data);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-};
-
-exports.login = async (req, res) => {
-  try {
-    const data = await service.loginAuthority(req.body);
-    res.json(data);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-};
-
 exports.approve = async (req, res) => {
+  const { authority, proposalId } = req.body;
+
   try {
-    const data = await service.approveValidator(req.body);
+    const data = await service.approveValidator({ authority, proposalId });
     res.json(data);
   } catch (err) {
     console.error("❌ APPROVE ERROR FULL:", err);

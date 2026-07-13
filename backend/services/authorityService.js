@@ -1,13 +1,12 @@
-const { spawn } = require("child_process");
-const { execPromise } = require("../core/executor");
+const { execPromise, cli } = require("../core/executor");
+const { runSignedTxForKey } = require("../core/keyService");
 const yaml = require("js-yaml");
-const crypto = require("crypto");
-const { fundAddress } = require("../core/provisioner");
+const CONFIG = require("../config");
 
 // 👑 GET AUTHORITIES
 exports.getAuthorities = async () => {
   const out = await execPromise(
-    "pramaand query authority authorities"
+    cli("query authority authorities")
   );
 
   const parsed = yaml.load(out);
@@ -17,157 +16,40 @@ exports.getAuthorities = async () => {
   };
 };
 
-// 👑 CREATE AUTHORITY
-exports.createAuthority = async () => {
-  const name = "auth_" + crypto.randomBytes(4).toString("hex");
-  const passphrase = "123456789";
-
-  return new Promise((resolve, reject) => {
-    const child = spawn("pramaand", [
-      "keys", 
-      "add", 
-      name,
-      "--keyring-backend", 
-      "file",
-      "--home", 
-      "/home/dhaval/edu/.pramaand",
-    ]);
-
-    let output = "";
-    child.stdout.on("data", (d) => (output += d.toString()));
-    child.stderr.on("data", (d) => (output += d.toString()));
-
-    setTimeout(() => {
-      child.stdin.write(passphrase + "\n");
-      child.stdin.write(passphrase + "\n");
-      child.stdin.end();
-    }, 200);
-
-    child.on("close", async (code) => {
-      if (code !== 0) return reject(output);
-
-      const address = output.match(/address:\s*(\S+)/)?.[1];
-      const lines = output.split("\n").map((l) => l.trim()).filter(Boolean);
-
-      let mnemonic = "";
-      for (const line of lines) {
-        const words = line.split(" ").filter(Boolean);
-        if (words.length >= 12 && words.length <= 24) {
-          mnemonic = words.join(" ");
-        }
-      }
-
-      // 🔥 AUTO-FUNDING TRIGGER
-      let isFunded = false;
-      if (address) {
-        console.log(`🏦 [SYSTEM] Provisioning initial credits for ${address}...`);
-        isFunded = await fundAddress(address, "100000stake");
-      }
-
-      resolve({
-        success: true,
-        name,
-        address,
-        mnemonic,
-        passphrase,
-        funded: isFunded // Notify frontend if multisig succeeded
-      });
-    });
-  });
-};
-
-// 👑 LOGIN AUTHORITY
-exports.loginAuthority = async ({ name, passphrase }) => {
-  return new Promise((resolve, reject) => {
-    const child = spawn("pramaand", [
-      "keys",
-      "show",
-      name,
-      "-a",
-      "--keyring-backend",
-      "file",
-      "--home",
-      "/home/dhaval/edu/.pramaand",
-    ]);
-
-    let output = "";
-
-    child.stdout.on("data", (d) => (output += d.toString()));
-
-    child.stdin.write(passphrase + "\n");
-    child.stdin.end();
-
-    child.on("close", (code) => {
-      if (code !== 0) {
-        return reject("Login failed");
-      }
-
-      resolve({
-        success: true,
-        name,
-        address: output.trim(),
-      });
-    });
-  });
-};
-
-// 👑 APPROVE VALIDATOR
-exports.approveValidator = async ({ name, proposalId }) => {
-  const passphrase = "123456789";
-
-  return new Promise((resolve, reject) => {
-    const child = spawn("pramaand", [
-      "tx",
-      "validatorreg",
-      "approve-validator",
-      "--proposal-id",
-      proposalId,
-      "--from",
-      name,
-      "--chain-id",
-      "pramaan-edu",
-      "--fees",
-      "1000stake",
-      "--keyring-backend",
-      "file",
-      "--home",
-      "/home/dhaval/edu/.pramaand",
-      "-y",
-    ]);
-
-    let output = "";
-    let error = "";
-
-    child.stdout.on("data", (d) => (output += d.toString()));
-    child.stderr.on("data", (d) => (error += d.toString()));
-
-    child.stdin.write(passphrase + "\n");
-    child.stdin.end();
-
-child.on("close", (code) => {
-  console.log("---- CLI OUTPUT ----");
-  console.log(output);
-  console.log("---- CLI ERROR ----");
-  console.log(error);
-  console.log("--------------------");
-
-  if (code !== 0) {
-    return reject(error || output);
+// 👑 APPROVE VALIDATOR — Authority Portal internal governance console.
+// Authorities are managed entirely by PRAMAAN operators: there is no
+// registration, login, session, or wallet id. The frontend only ever sends
+// a hardcoded authority label ("authority1"/"authority2"/"authority3"); the
+// backend resolves it to that authority's own keyring directory, key name,
+// and password, and signs from there.
+exports.approveValidator = async ({ authority, proposalId }) => {
+  const auth = CONFIG.AUTHORITIES[authority];
+  if (!auth) {
+    return { success: false, error: `Unknown authority '${authority}'` };
   }
 
-  resolve({
-    success: true,
-    result: output,
-  });
-});
-  });
+  console.log("approveValidator()", { authority, proposalId });
+
+  const res = await runSignedTxForKey(
+    auth.keyName,
+    ["tx", "validatorreg", "approve-validator", "--proposal-id", proposalId],
+    { passphrase: auth.password, keyringDir: auth.keyringDir }
+  );
+
+  if (!res.success) {
+    console.error(`❌ Approve validator (proposal ${proposalId}) failed:`, res.error);
+    return { success: false, error: res.error };
+  }
+
+  console.log(`✅ Validator proposal ${proposalId} approved by ${authority}`);
+  return { success: true, result: res.output };
 };
 
 exports.getAuthorityDetails = async (address) => {
   try {
     // 1. Get basic authority info from state
     const out = await execPromise(
-      `pramaand query authority authority --address ${address} --home /home/dhaval/.pramaand --output json`
+      cli(`query authority authority --address ${address} --output json`)
     );
     const parsedState = JSON.parse(out);
     
@@ -180,7 +62,7 @@ exports.getAuthorityDetails = async (address) => {
     // 2. Fetch the Identity Packet from the Transaction Memo
     try {
         const txSearchRaw = await execPromise(
-            `pramaand query txs --query "authority.created.address='${address}'" --home /home/dhaval/.pramaand --output json`
+            cli(`query txs --query "authority.created.address='${address}'" --output json`)
         );
         
         const txData = JSON.parse(txSearchRaw);

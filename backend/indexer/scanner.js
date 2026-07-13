@@ -1,4 +1,5 @@
-const { execPromise } = require("../core/executor");
+const { execPromise, cli } = require("../core/executor");
+const CONFIG = require("../config");
 const memory = require("../state/memory");
 const { processEvent } = require("./processor");
 
@@ -10,7 +11,7 @@ async function startIndexer() {
 
   while (true) {
     try {
-      const statusOut = await execPromise("pramaand status");
+      const statusOut = await execPromise(cli("status"));
       const parsed = JSON.parse(statusOut);
 
       const latest = Number(
@@ -30,7 +31,7 @@ async function startIndexer() {
         for (let h = LAST_HEIGHT + 1; h <= latest; h++) {
           try {
             const txsOut = await execPromise(
-              `pramaand query txs --query "tx.height=${h}" -o json`
+              cli(`query txs --query "tx.height=${h}" -o json`)
             );
 
             let parsedTx;
@@ -65,7 +66,7 @@ memory.setStats({
               let txDetail;
               try {
                 const txDetailOut = await execPromise(
-                  `pramaand query tx ${tx.txhash} -o json`
+                  cli(`query tx ${tx.txhash} -o json`)
                 );
                 txDetail = JSON.parse(txDetailOut);
               } catch {
@@ -113,7 +114,7 @@ console.error("===================================\n");
     }
 
     // ⏱ interval
-    await new Promise((r) => setTimeout(r, 2000));
+    await new Promise((r) => setTimeout(r, CONFIG.INDEXER_INTERVAL_MS));
   }
 }
 

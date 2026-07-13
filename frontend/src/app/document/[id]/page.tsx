@@ -1,7 +1,8 @@
+import { API_URL } from "@/src/lib/config";
 import { notFound } from "next/navigation";
 
 async function getDoc(id: string) {
-  const res = await fetch(`http://localhost:4000/verify/${id}`, {
+  const res = await fetch(`${API_URL}/verify/${id}`, {
     cache: "no-store",
   });
 
@@ -10,7 +11,7 @@ async function getDoc(id: string) {
 
 async function getHistory(id: string) {
   const res = await fetch(
-    `http://localhost:4000/documents/full-history/${id}`,
+    `${API_URL}/documents/full-history/${id}`,
     {
       cache: "no-store",
     }

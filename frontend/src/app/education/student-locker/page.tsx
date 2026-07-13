@@ -1,9 +1,39 @@
 "use client";
+import { API_URL } from "@/src/lib/config";
 
 import { useEffect, useState } from "react";
 import { Html5QrcodeScanner } from "html5-qrcode";
 import jsQR from "jsqr";
-import { QRCodeCanvas } from "qrcode.react";
+import { useAuthSession } from "@/src/lib/auth/useAuthSession";
+import { AuthShell, type AuthConfig } from "@/src/lib/auth/AuthShell";
+import { ProfileDialog, ProfileButton } from "@/src/lib/auth/ProfileDialog";
+
+// Shared-auth configuration for the Student Locker (USER role). Citizens keep
+// their own registration business fields; authentication itself is shared.
+const STUDENT_AUTH: AuthConfig = {
+  role: "USER",
+  registerTitle: "Create your citizen account",
+  registerLede: "Access and manage your documents securely. You'll receive a one-time recovery phrase at the end.",
+  brand: {
+    productName: "PRAMAAN",
+    portalName: "Citizen Document Portal",
+    headline: {
+      login: "Your documents, in one secure place.",
+      register: "Create your secure document locker.",
+    },
+    text: "Hold your academic and property records securely, share them with confidence, and control who can verify them.",
+    bullets: [
+      "Keep all your verified documents in one place",
+      "Approve verification requests with a single tap",
+      "Transfer ownership of eligible records securely",
+    ],
+  },
+  fields: [
+    { name: "fullName", label: "Full name", placeholder: "As printed on your documents", section: "Your details", colSpan: true },
+    { name: "email", label: "Email", type: "email", placeholder: "you@example.com", section: "Your details", colSpan: true },
+    { name: "phone", label: "Phone number", placeholder: "e.g. +91 98765 43210", section: "Your details", colSpan: true },
+  ],
+};
 
 
 type TimelineEvent = {
@@ -23,17 +53,9 @@ type PreviousDoc = {
   metadata?: any;
 };
 
-type Session = {
-  address: string;
-  name: string;
-};
-
 export default function UserPage() {
-  const [session, setSession] = useState<Session | null>(null);
+  const { session, ready, onAuthenticated, signOut } = useAuthSession("user_session");
   const [documents, setDocuments] = useState<any[]>([]);
-  const [name, setName] = useState("");
-  const [passphrase, setPassphrase] = useState("");
-  const [created, setCreated] = useState<any>(null);
   const [selectedTx, setSelectedTx] = useState<any>(null);
   const [showTx, setShowTx] = useState(false);
   const [activeTransfer, setActiveTransfer] = useState<string | null>(null);
@@ -49,18 +71,14 @@ export default function UserPage() {
   const [activeTab, setActiveTab] = useState<"requests" | "notifications">("requests");
   const [history, setHistory] = useState([]);
   const [verificationNote, setVerificationNote] = useState("");
-
-  useEffect(() => {
-    const stored = localStorage.getItem("user");
-    if (stored) setSession(JSON.parse(stored));
-  }, []);
+  const [showProfile, setShowProfile] = useState(false);
 
   useEffect(() => {
     if (!session) return;
-    fetch(`http://localhost:4000/users/documents/${session.address}`)
+    fetch(`${API_URL}/users/documents/${session.accountRef}`)
       .then(r => r.json())
       .then(d => setDocuments(d.documents || []));
-    fetch(`http://localhost:4000/users/previously-owned/${session.address}`)
+    fetch(`${API_URL}/users/previously-owned/${session.accountRef}`)
       .then(r => r.json())
       .then(d => setPreviousDocs(d.documents || []));
   }, [session]);
@@ -71,7 +89,7 @@ export default function UserPage() {
     const fetchRequests = async () => {
       try {
         const res = await fetch(
-          `http://localhost:4000/verification/pending/${session.address}`
+          `${API_URL}/verification/pending/${session.accountRef}`
         );
         const data = await res.json();
         setPendingRequests(data.requests || []);
@@ -91,7 +109,7 @@ export default function UserPage() {
   useEffect(() => {
     if (!documents.length) return;
     documents.forEach(doc => {
-      fetch(`http://localhost:4000/documents/full-history/${doc.id}`)
+      fetch(`${API_URL}/documents/full-history/${doc.id}`)
         .then(r => r.json())
         .then(d => setHistoryMap(prev => ({ ...prev, [doc.id]: d.timeline || [] })));
     });
@@ -127,37 +145,19 @@ export default function UserPage() {
   useEffect(() => {
     if (!session) return;
 
-    fetch(`http://localhost:4000/verification/history/${session.address}`)
+    fetch(`${API_URL}/verification/history/${session.accountRef}`)
       .then(r => r.json())
       .then(d => setHistory(d.history || []));
   }, [session]);
 
   const openTx = async (hash: string) => {
-    const res = await fetch(`http://localhost:4000/tx/${hash}`);
+    const res = await fetch(`${API_URL}/tx/${hash}`);
     const data = await res.json();
     setSelectedTx(data);
     setShowTx(true);
   };
 
-  const handleLogin = async () => {
-    const res = await fetch("http://localhost:4000/users/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, passphrase }),
-    });
-    const data = await res.json();
-    if (data.success) {
-      setSession(data);
-      localStorage.setItem("user", JSON.stringify(data));
-    } else {
-      alert("Login failed. Please check your credentials.");
-    }
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem("user");
-    setSession(null);
-  };
+  const handleLogout = () => signOut();
 
   const filteredDocs = documents.filter(d => d.domain === activeSector);
 
@@ -208,7 +208,7 @@ export default function UserPage() {
       }
 
       // 🔒 ownership check
-      if (request.owner !== session.address) {
+      if (request.owner !== session.accountRef) {
         alert("❌ You are not the owner");
         return;
       }
@@ -219,16 +219,16 @@ export default function UserPage() {
       }
 
       // 🔥 CALL BACKEND
-      const res = await fetch("http://localhost:4000/verification/approve", {
+      const res = await fetch(`${API_URL}/verification/approve`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
           nonce: request.nonce,
-          owner: session.address,
+          owner: session.accountRef,
           note: verificationNote,
-          userName: session.name,
+          token: session.token,
           docId: request.docId,
         })
       });
@@ -249,115 +249,22 @@ export default function UserPage() {
     }
   };
 
-  // ── UNAUTHENTICATED ───────────────────────────────────────────────────────
-  if (!session) {
-    return (
-      <div style={{ minHeight: "100vh", backgroundColor: "#F8F9FA", fontFamily: "'Inter', sans-serif" }}>
-        <div style={{ backgroundColor: "#0F2A4A", padding: "8px 0", textAlign: "center" }}>
-          <p style={{ color: "#94A3B8", fontSize: 11, letterSpacing: "0.12em", margin: 0, fontWeight: 500 }}>
-            GOVERNMENT OF INDIA — PRAMAAN NETWORK — CITIZEN DOCUMENT PORTAL
-          </p>
-        </div>
 
-        <div style={{ maxWidth: 960, margin: "0 auto", padding: "48px 32px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 36 }}>
-            <div style={{ width: 40, height: 40, backgroundColor: "#0F2A4A", borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
-                <circle cx="14" cy="6" r="4" fill="#F59E0B" />
-                <rect x="2" y="22" width="24" height="3" rx="1.5" fill="#CBD5E1" />
-                <rect x="5" y="12" width="3" height="10" rx="1" fill="#CBD5E1" />
-                <rect x="12.5" y="10" width="3" height="12" rx="1" fill="#CBD5E1" />
-                <rect x="20" y="12" width="3" height="10" rx="1" fill="#CBD5E1" />
-              </svg>
-            </div>
-            <div>
-              <p style={{ fontSize: 20, fontWeight: 700, margin: 0, color: "#0F172A" }}>Citizen Document Portal</p>
-              <p style={{ fontSize: 11, color: "#64748B", margin: 0 }}>Pramaan Network — Secure Document Access</p>
-            </div>
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
-            {/* Sign In */}
-            <div style={{ backgroundColor: "#fff", border: "1px solid #E2E8F0", borderRadius: 8, overflow: "hidden" }}>
-              <div style={{ height: 3, backgroundColor: "#0F2A4A" }} />
-              <div style={{ padding: 28 }}>
-                <p style={{ fontSize: 15, fontWeight: 700, color: "#0F172A", margin: "0 0 6px" }}>Sign In</p>
-                <p style={{ fontSize: 12, color: "#64748B", margin: "0 0 20px" }}>Access your documents and certificates.</p>
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  <div>
-                    <label style={labelStyle}>Username</label>
-                    <input placeholder="Enter username" style={inputStyle} value={name}
-                      onChange={e => setName(e.target.value)} />
-                  </div>
-                  <div>
-                    <label style={labelStyle}>Password</label>
-                    <input type="password" placeholder="Enter password" style={inputStyle} value={passphrase}
-                      onChange={e => setPassphrase(e.target.value)}
-                      onKeyDown={e => e.key === "Enter" && handleLogin()} />
-                  </div>
-                  <button onClick={handleLogin} style={{
-                    marginTop: 4, width: "100%", padding: "11px 0", fontSize: 13,
-                    fontWeight: 600, backgroundColor: "#0F2A4A", color: "#fff",
-                    border: "none", borderRadius: 6, cursor: "pointer"
-                  }}>Sign In</button>
-                </div>
-              </div>
-            </div>
-
-            {/* Create Account */}
-            <div style={{ backgroundColor: "#fff", border: "1px solid #E2E8F0", borderRadius: 8, overflow: "hidden" }}>
-              <div style={{ height: 3, backgroundColor: "#1D4ED8" }} />
-              <div style={{ padding: 28 }}>
-                <p style={{ fontSize: 15, fontWeight: 700, color: "#0F172A", margin: "0 0 6px" }}>New Account</p>
-                <p style={{ fontSize: 12, color: "#64748B", margin: "0 0 20px" }}>Generate a new identity on the Pramaan network.</p>
-                <button
-                  onClick={async () => {
-                    const res = await fetch("http://localhost:4000/users/create", { method: "POST" });
-                    const data = await res.json();
-                    if (data.success) setCreated(data);
-                  }}
-                  style={{
-                    width: "100%", padding: "11px 0", fontSize: 13, fontWeight: 600,
-                    backgroundColor: "transparent", color: "#1D4ED8",
-                    border: "1px solid #BFDBFE", borderRadius: 6, cursor: "pointer"
-                  }}>
-                  Generate Keys
-                </button>
-
-                {created && (
-                  <div style={{
-                    marginTop: 16, padding: 14,
-                    backgroundColor: "#F0FDF4", border: "1px solid #A7F3D0", borderRadius: 6
-                  }}>
-                    <p style={{ fontSize: 10, fontWeight: 700, color: "#065F46", margin: "0 0 8px", letterSpacing: "0.06em" }}>CREDENTIALS GENERATED — SAVE THESE NOW</p>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      {[["Name", created.name], ["Address", created.address], ["Password", created.passphrase]].map(([k, v]) => (
-                        <div key={k}>
-                          <p style={{ fontSize: 10, color: "#94A3B8", margin: "0 0 1px", fontWeight: 600 }}>{k}</p>
-                          <p style={{ fontSize: 11, fontFamily: "monospace", color: "#065F46", margin: 0, wordBreak: "break-all" }}>{v}</p>
-                        </div>
-                      ))}
-                      {created.mnemonic && (
-                        <div style={{ borderTop: "1px solid #A7F3D0", paddingTop: 8, marginTop: 4 }}>
-                          <p style={{ fontSize: 10, color: "#DC2626", fontWeight: 700, margin: "0 0 2px" }}>RECOVERY PHRASE — DO NOT SHARE</p>
-                          <p style={{ fontSize: 10, fontFamily: "monospace", color: "#7F1D1D", margin: 0, wordBreak: "break-all", lineHeight: 1.6 }}>{created.mnemonic}</p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-        <style>{`* { box-sizing: border-box; } input::placeholder { color: #94A3B8; } input:focus { outline: none; border-color: #0F2A4A !important; }`}</style>
-      </div>
-    );
-  }
+  // ── SHARED AUTHENTICATION ───────────────────────────────────────────────────
+  if (!ready) return <div style={{ minHeight: "100vh", background: "#F6F8FB" }} aria-busy="true" />;
+  if (!session) return <AuthShell config={STUDENT_AUTH} onAuthenticated={onAuthenticated} />;
 
   // ── AUTHENTICATED ─────────────────────────────────────────────────────────
   return (
     <div style={{ minHeight: "100vh", backgroundColor: "#F8F9FA", fontFamily: "'Inter', sans-serif", color: "#0F172A" }}>
+      {showProfile && (
+        <ProfileDialog
+          session={session}
+          editableFields={STUDENT_AUTH.fields}
+          onClose={() => setShowProfile(false)}
+          onExpired={handleLogout}
+        />
+      )}
       {/* Top bar */}
       <div style={{ backgroundColor: "#0F2A4A", padding: "8px 0", textAlign: "center" }}>
         <p style={{ color: "#94A3B8", fontSize: 11, letterSpacing: "0.12em", margin: 0, fontWeight: 500 }}>
@@ -384,7 +291,7 @@ export default function UserPage() {
               </div>
               <div>
                 <p style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>My Documents</p>
-                <p style={{ fontSize: 11, color: "#64748B", margin: 0, fontFamily: "monospace" }}>{session.address.slice(0, 30)}...</p>
+                <p style={{ fontSize: 11, color: "#64748B", margin: 0, fontFamily: "monospace" }}>{session.accountRef.slice(0, 30)}...</p>
               </div>
             </div>
 
@@ -535,6 +442,8 @@ export default function UserPage() {
                     </div>
                   </div>
                 )}
+
+                <ProfileButton onClick={() => setShowProfile(true)} />
 
                 <button onClick={handleLogout} style={{
                   padding: "7px 14px", fontSize: 12, fontWeight: 600,
@@ -821,10 +730,10 @@ export default function UserPage() {
                             />
                             <button
                               onClick={async () => {
-                                const res = await fetch("http://localhost:4000/users/transfer", {
+                                const res = await fetch(`${API_URL}/users/transfer`, {
                                   method: "POST",
                                   headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify({ id: d.id, newOwner: newOwnerMap[d.id], userName: session.name }),
+                                  body: JSON.stringify({ id: d.id, newOwner: newOwnerMap[d.id], token: session.token }),
                                 });
                                 const data = await res.json();
                                 if (data.success) {

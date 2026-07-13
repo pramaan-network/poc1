@@ -1,7 +1,6 @@
-const { spawn } = require("child_process");
-const { execPromise } = require("../core/executor");
-const yaml = require("js-yaml");
-const crypto = require("crypto");
+const { execPromise, cli } = require("../core/executor");
+const { runSignedTx } = require("../core/keyService");
+const auth = require("./authService");
 
 // 🔥 TEMP MEMORY STORE (replace later with DB / blockchain)
 let requests = [];
@@ -42,80 +41,34 @@ exports.getPending = async (address) => {
   );
 };
 
-exports.approve = async ({ nonce, owner, note, userName, docId }) => {
-  const passphrase = "123456789";
+exports.approve = async ({ nonce, owner, note, walletId, token, docId }) => {
+  const memo = JSON.stringify({ t: "V", d: docId, n: note.slice(0, 80) });
 
-const verificationData = {
-  t: "V",
-  d: docId,
-  n: note.slice(0, 80)
-};
+  const args = ["tx", "bank", "send", owner, owner, "1stake", "--note", memo];
+  // Prefer the shared-session token; fall back to the legacy walletId signer.
+  const res = token
+    ? await auth.signByToken(token, args)
+    : await runSignedTx(args, { walletId });
 
-  const memo = JSON.stringify(verificationData);
-
-  return new Promise((resolve) => {
-    const child = spawn("pramaand", [
-      "tx",
-      "bank",
-      "send",
-      owner,
-      owner,
-      "1stake",
-      "--note",
-      memo,
-      "--from",
-      userName, // 🔥 USER KEY
-      "--chain-id",
-      "pramaan-edu",
-      "--fees",
-      "1000stake",
-      "--keyring-backend",
-      "file",
-      "--home",
-      "/home/dhaval/edu/.pramaand",
-      "-y"
-    ]);
-
-    let output = "";
-
-    child.stdout.on("data", (d) => (output += d.toString()));
-    child.stderr.on("data", (d) => (output += d.toString()));
-
-    child.stdin.write(passphrase + "\n");
-    child.stdin.end();
-
-child.on("close", (code) => {
-  console.log("EXIT CODE", code);
-  console.log("FULL OUTPUT:\n", output);
-
-  if (code === 0) {
-    const reqItem = requests.find(r => r.nonce === nonce);
-
-    if (reqItem) {
-      reqItem.status = "VERIFIED";
-      reqItem.verifiedAt = Date.now();
-    }
+  if (!res.success) {
+    console.error(`❌ Verification approve failed (nonce ${nonce}):`, res.error);
+    return { success: false, error: res.error };
   }
 
-  if (code !== 0) {
-    return resolve({
-      success: false,
-      error: output
-    });
+  const reqItem = requests.find((r) => r.nonce === nonce);
+  if (reqItem) {
+    reqItem.status = "VERIFIED";
+    reqItem.verifiedAt = Date.now();
   }
 
-  resolve({
-    success: true,
-    result: output
-  });
-});
-  });
+  console.log(`✅ Verification approved for doc ${docId} (nonce ${nonce})`);
+  return { success: true, result: res.output };
 };
 
 exports.getHistory = async (address) => {
   try {
     const out = await execPromise(
-      `pramaand query txs --query "message.sender='${address}'" -o json`
+      cli(`query txs --query "message.sender='${address}'" -o json`)
     );
 
     

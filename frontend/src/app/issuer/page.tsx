@@ -1,4 +1,5 @@
 "use client";
+import { API_URL } from "@/src/lib/config";
 
 import { useEffect, useState } from "react";
 
@@ -8,7 +9,7 @@ export default function IssuerPage() {
   const [documents, setDocuments] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [created, setCreated] = useState<any>(null);
-  const [name, setName] = useState("");
+  const [walletId, setWalletId] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [selectedTx, setSelectedTx] = useState<any>(null);
   const [showTx, setShowTx] = useState(false);
@@ -39,7 +40,7 @@ export default function IssuerPage() {
 
   useEffect(() => {
     if (!session) return;
-    fetch("http://localhost:4000/issuers")
+    fetch(`${API_URL}/issuers`)
       .then((r) => r.json())
       .then((d) => {
         const found = d.issuers.find((i: any) => i.address === session.address);
@@ -49,7 +50,7 @@ export default function IssuerPage() {
 
   useEffect(() => {
     if (!issuerInfo) return;
-    fetch(`http://localhost:4000/documents?issuer=${issuerInfo.address}`)
+    fetch(`${API_URL}/documents?issuer=${issuerInfo.address}`)
       .then((r) => r.json())
       .then((d) => setDocuments(d.documents || []));
   }, [issuerInfo]);
@@ -57,7 +58,7 @@ export default function IssuerPage() {
   useEffect(() => {
     if (!documents.length) return;
     documents.forEach((doc) => {
-      fetch(`http://localhost:4000/documents/full-history/${doc.id}`)
+      fetch(`${API_URL}/documents/full-history/${doc.id}`)
         .then((r) => r.json())
         .then((d) => {
           setHistoryMap((prev) => ({ ...prev, [doc.id]: d.timeline || [] }));
@@ -87,7 +88,7 @@ export default function IssuerPage() {
     }
     try {
       const docId = generateDocId();
-      const res = await fetch("http://localhost:4000/issuer/docreg", {
+      const res = await fetch(`${API_URL}/issuer/docreg`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -95,7 +96,7 @@ export default function IssuerPage() {
           owner,
           metadata,
           type: issuerInfo.domain === "land_property" ? "land_property" : issuerInfo.domain,
-          issuerName: session.name,
+          walletId: session.walletId,
           issuerAddress: session.address,
         }),
       });
@@ -109,7 +110,7 @@ export default function IssuerPage() {
   };
 
   const openTx = async (hash: string) => {
-    const res = await fetch(`http://localhost:4000/tx/${hash}`);
+    const res = await fetch(`${API_URL}/tx/${hash}`);
     const data = await res.json();
     setSelectedTx(data);
     setShowTx(true);
@@ -157,10 +158,10 @@ export default function IssuerPage() {
               <h2 className="text-xs font-black text-[#002147] uppercase tracking-[0.2em] mb-4">Command Login</h2>
               <div className="space-y-4">
                 <input
-                  placeholder="Issuer Name"
+                  placeholder="Wallet ID"
                   className="w-full bg-slate-50 border-2 border-slate-100 p-4 text-sm font-bold outline-none focus:border-[#002147]"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  value={walletId}
+                  onChange={(e) => setWalletId(e.target.value)}
                 />
                 <input
                   placeholder="Passphrase"
@@ -172,13 +173,13 @@ export default function IssuerPage() {
                 <div className="grid grid-cols-2 gap-4 pt-2">
                   <button
                     onClick={async () => {
-                      const res = await fetch("http://localhost:4000/issuer/login", {
+                      const res = await fetch(`${API_URL}/issuer/login`, {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ name, passphrase }),
+                        body: JSON.stringify({ walletId, passphrase }),
                       });
                       const data = await res.json();
-                      if (data.success) { setSession(data); localStorage.setItem("issuer", JSON.stringify(data)); } 
+                      if (data.success) { setSession(data); localStorage.setItem("issuer", JSON.stringify(data)); }
                       else alert("Login failed");
                     }}
                     className="bg-[#002147] text-white py-4 font-black uppercase text-[10px] tracking-widest hover:bg-black transition-all"
@@ -187,7 +188,7 @@ export default function IssuerPage() {
                   </button>
                   <button
                     onClick={async () => {
-                      const res = await fetch("http://localhost:4000/issuer/create", { method: "POST" });
+                      const res = await fetch(`${API_URL}/issuer/create`, { method: "POST" });
                       const data = await res.json();
                       if (data.success) setCreated(data);
                     }}

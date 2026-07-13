@@ -1,4 +1,5 @@
 "use client";
+import { API_URL } from "@/src/lib/config";
 
 import { useState } from "react";
 
@@ -18,13 +19,13 @@ export default function VerifierPage() {
 
     try {
       // 1. Primary Verification
-      const res = await fetch(`http://localhost:4000/verify/${input}`);
+      const res = await fetch(`${API_URL}/verify/${input}`);
       const data = await res.json();
 
       if (data?.valid && data?.document) {
         setResult(data);
         // 2. Immediate Forensic Audit: Fetch full lifecycle history
-        const historyRes = await fetch(`http://localhost:4000/documents/full-history/${data.document.id}`);
+        const historyRes = await fetch(`${API_URL}/documents/full-history/${data.document.id}`);
         const historyData = await historyRes.json();
         setAuditTrail(historyData.timeline || []);
       } else {
@@ -42,7 +43,7 @@ export default function VerifierPage() {
   const isEdu = (domain === "education" || !!metadata.course) && !isLand;
 
   const openTx = async (hash: string) => {
-    const res = await fetch(`http://localhost:4000/tx/${hash}`);
+    const res = await fetch(`${API_URL}/tx/${hash}`);
     const data = await res.json();
     setSelectedTx(data);
     setShowTx(true);

@@ -1,34 +1,30 @@
-const { exec } = require("child_process");
-const util = require("util");
-const execPromise = util.promisify(exec);
+const CONFIG = require("../config");
+const { execPromise } = require("./executor");
 
-/**
- * Handles single or multiple funding requests without blocking the main thread.
- */
+// Funds one or more addresses by invoking the in-container fund.sh script via
+// `docker exec`. Runs requests in parallel when given an array.
 exports.fundAddress = async (targetAddress) => {
-  const CONTAINER = "pramaan-root";
-
-  // If the targetAddress is an array, we fund them all in parallel
   if (Array.isArray(targetAddress)) {
-    console.log(`🌊 [BATCH_FUND] Launching parallel funding for ${targetAddress.length} addresses...`);
-    return Promise.all(targetAddress.map(addr => exports.fundAddress(addr)));
+    console.log(`🌊 [BATCH_FUND] Funding ${targetAddress.length} addresses...`);
+    return Promise.all(targetAddress.map((addr) => exports.fundAddress(addr)));
   }
 
   try {
     console.log(`📡 [DOCKER_SCRIPT] Triggering fund.sh for: ${targetAddress}`);
 
-    const cmd = `docker exec ${CONTAINER} /bin/bash -c "cd /app && ./fund.sh <<< '${targetAddress}'"`;
+    const cmd =
+      `docker exec ${CONFIG.NODE_CONTAINER} ` +
+      `/bin/bash -c "cd /app && ./fund.sh <<< '${targetAddress}'"`;
 
-    // 🔥 Using non-blocking execPromise
-    const { stdout } = await execPromise(cmd);
+    const stdout = await execPromise(cmd);
 
-    console.log(`------- OUTPUT [${targetAddress.substring(0, 12)}...] -------`);
+    console.log(`------- FUND OUTPUT [${targetAddress.substring(0, 12)}...] -------`);
     console.log(stdout);
     console.log("---------------------------------------------------------");
 
     return true;
   } catch (e) {
-    console.error(`❌ Funder Script Error for ${targetAddress}:`, e.stderr || e.message);
+    console.error(`❌ Funder script error for ${targetAddress}:`, e);
     return false;
   }
 };

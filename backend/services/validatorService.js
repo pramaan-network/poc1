@@ -1,13 +1,12 @@
-const { execPromise, runCLI } = require("../core/executor");
-const { spawn } = require("child_process");
+const { execPromise, cli } = require("../core/executor");
+const { createIdentity, loginIdentity, runSignedTx } = require("../core/keyService");
 const yaml = require("js-yaml");
-const crypto = require("crypto");
 const { fundAddress } = require("../core/provisioner");
 
 exports.getValidators = async () => {
   const [vOut, pOut] = await Promise.all([
-    execPromise("pramaand query validatorreg validators"),
-    execPromise("pramaand query validatorreg proposals"),
+    execPromise(cli("query validatorreg validators")),
+    execPromise(cli("query validatorreg proposals")),
   ]);
 
   const vParsed = yaml.load(vOut);
@@ -30,146 +29,96 @@ exports.getValidators = async () => {
 };
 
 exports.createValidator = async () => {
-  const name = "validator_" + crypto.randomBytes(4).toString("hex");
-  const passphrase = "123456789";
+  console.log("🔥 [SYSTEM] Initiating Validator Genesis...");
 
-  console.log("🔥 [SYSTEM] Initiating Validator Genesis:", name);
+  const identity = await createIdentity("validator", "validator");
+  if (!identity.success) {
+    console.error("❌ Validator key creation failed:", identity.error);
+    return { success: false, error: identity.error };
+  }
 
-  return new Promise((resolve) => {
-    const child = spawn("pramaand", [
-      "keys",
-      "add",
-      name,
-      "--keyring-backend",
-      "file",
-      "--home",
-      "/home/dhaval/edu/.pramaand",
-    ]);
+  let isFunded = false;
+  if (identity.address) {
+    console.log(`🏦 [SYSTEM] Provisioning L1 Stake for Validator: ${identity.address}...`);
+    try {
+      isFunded = await fundAddress(identity.address);
+    } catch (fundErr) {
+      console.error("❌ Funding sequence interrupted:", fundErr);
+      isFunded = false;
+    }
+  }
 
-    let output = "";
-    child.stdout.on("data", (d) => (output += d.toString()));
-    child.stderr.on("data", (d) => (output += d.toString()));
+  // walletName is the client-facing label for the signer. It intentionally
+  // mirrors the opaque walletId (never the underlying pramaand keyring key
+  // name) — the raw keyring name must never leave the backend, and login
+  // must only ever accept the canonical walletId minted by walletRegistry.
+  const walletName = identity.walletId;
+  const { address, mnemonic, passphrase } = identity;
 
-    // 🔐 Inject passphrase for file keyring encryption
-    setTimeout(() => {
-      child.stdin.write(passphrase + "\n");
-      child.stdin.write(passphrase + "\n");
-      child.stdin.end();
-    }, 200);
+  // TEMPORARY — remove once mnemonic/walletName delivery is confirmed in prod.
+  console.log({ walletName, address, mnemonic, passphrase });
 
-    child.on("close", async (code) => {
-      if (code !== 0) {
-        return resolve({ success: false, error: output });
-      }
+  return {
+    success: true,
+    walletName,
+    walletId: identity.walletId,
+    address,
+    pubkey: identity.pubkey,
+    mnemonic,
+    passphrase,
+    funded: isFunded,
+  };
+};
 
-      // 🔍 Parse Ledger Output
-      const address = output.match(/address:\s*(\S+)/)?.[1];
-      const pubkey = output.match(/pubkey:\s*'([^']+)'/)?.[1];
-      const lines = output.split("\n").map((l) => l.trim()).filter(Boolean);
-
-      let mnemonic = "";
-      for (const line of lines) {
-        const words = line.split(" ").filter(Boolean);
-        if (words.length >= 12 && words.length <= 24) {
-          mnemonic = words.join(" ");
-        }
-      }
-
-      // 🔥 AUTO-FUNDING TRIGGER
-      let isFunded = false;
-      if (address) {
-        console.log(`🏦 [SYSTEM] Provisioning L1 Stake for Validator: ${address}...`);
-        
-        // ✅ CORRECT CALL: Use the name you imported at the top of the file
-        try {
-          isFunded = await fundAddress(address); 
-        } catch (fundErr) {
-          console.error("❌ Funding sequence interrupted:", fundErr);
-          isFunded = false;
-        }
-      }
-
-      resolve({
-        success: true,
-        name,
-        address,
-        pubkey,
-        mnemonic,
-        passphrase,
-        funded: isFunded,
-        raw: output
-      });
-    });
+exports.loginValidator = async ({ walletId, passphrase }) => {
+  console.log("loginValidator()", {
+    walletId,
+    passphrase: passphrase ? "***" : undefined,
   });
-};
 
-exports.loginValidator = async ({ name, passphrase }) => {
-  const res = await runCLI(
-    "pramaand",
-    [
-      "keys",
-      "show",
-      name,
-      "-a",
-      "--keyring-backend",
-      "file",
-      "--home",
-      "/home/dhaval/edu/.pramaand",
-    ],
-    { passphrase }
-  );
+  const res = await loginIdentity(walletId, passphrase);
 
   if (!res.success) {
-    return { success: false, error: res.error };
+    console.error(
+      `❌ Validator login failed for ${walletId}:`,
+      res.error
+    );
+
+    return {
+      success: false,
+      error: res.error,
+    };
   }
 
   return {
     success: true,
-    name,
-    address: res.output.trim(),
+    walletName: res.walletId,
+    walletId: res.walletId,
+    address: res.address,
   };
 };
 
 
-exports.applyValidator = async ({ name, domain, data }) => {
-  const passphrase = "123456789";
+exports.applyValidator = async ({ walletId, domain, data }) => {
+    const metadataValue = data || "{}";
 
-  // Check if data is provided, otherwise send a default or empty string
-  const metadataValue = data || "{}";
-
-const res = await runCLI(
-    "pramaand",
-    [
-      "tx",
-      "validatorreg",
-      "apply-validator",
-      "--domain", domain, 
-      "--data", metadataValue, 
-      "--from", name,
-      "--chain-id", "pramaan",
-      "--fees", "1000stake",
-      "--keyring-backend", "file",
-      "--home", "/home/dhaval/edu/.pramaand",
-      "-y",
-    ],
-    { passphrase }
+  const res = await runSignedTx(
+    ["tx", "validatorreg", "apply-validator", "--domain", domain, "--data", metadataValue],
+    { walletId },
   );
 
-  console.log("📦 APPLY VALIDATOR OUTPUT:\n", res.output);
-
   if (!res.success) {
+    console.error(`❌ Apply validator failed for ${walletId}:`, res.error);
     return { success: false, error: res.error };
   }
 
-  return {
-    success: true,
-    result: res.output,
-  };
+  console.log(`✅ Validator application submitted for wallet ${walletId} (domain ${domain})`);
+  return { success: true, result: res.output };
 };
 
 exports.getProposals = async () => {
   const out = await execPromise(
-    "pramaand query validatorreg proposals"
+    cli("query validatorreg proposals")
   );
 
   const parsed = yaml.load(out);
@@ -179,111 +128,72 @@ exports.getProposals = async () => {
   };
 };
 
-exports.activateValidator = async ({ name, proposalId }) => {
-    const passphrase = "123456789";
+exports.activateValidator = async ({ walletId, proposalId }) => {
+  console.log(`🚀 Service: Activating node [wallet ${walletId}] via Proposal ID [${proposalId}]`);
 
-    console.log(`🚀 Service: Activating node [${name}] via Proposal ID [${proposalId}]`);
+  const res = await runSignedTx(
+    ["tx", "validatorreg", "activate-validator", "--proposal-id", proposalId],
+    { walletId },
+  );
 
-    return new Promise((resolve) => {
-        const child = spawn("pramaand", [
-            "tx",
-            "validatorreg",
-            "activate-validator",
-            "--proposal-id", // 👈 Added this flag
-            proposalId,      // 👈 The value now follows the flag
-            "--from",
-            name,
-            "--chain-id",
-            "pramaan-edu",
-            "--fees",
-            "1000stake",
-            "--keyring-backend",
-            "file",
-            "--home",
-            "/home/dhaval/edu/.pramaand",
-            "-y",
-        ]);
+  if (!res.success) {
+    console.error("❌ ACTIVATION ERROR:", res.error);
+    return { success: false, error: res.error || "CLI Execution Failed" };
+  }
 
-        let output = "";
-        let error = "";
-
-        child.stdout.on("data", (d) => { output += d.toString(); });
-        child.stderr.on("data", (d) => { error += d.toString(); });
-
-        // 🔐 Inject Passphrase
-        child.stdin.write(passphrase + "\n");
-        child.stdin.end();
-
-        child.on("close", (code) => {
-            if (code !== 0) {
-                console.error("❌ ACTIVATION ERROR:", error);
-                return resolve({
-                    success: false,
-                    error: error.trim() || "CLI Execution Failed",
-                });
-            }
-
-            console.log("📦 CLI OUTPUT:\n", output);
-
-            // Extract TxHash
-            const txHash = output.match(/txhash:\s*(\S+)/)?.[1];
-
-            resolve({
-                success: true,
-                txHash: txHash,
-                result: output,
-            });
-        });
-    });
+  const txHash = res.output.match(/txhash:\s*(\S+)/)?.[1];
+  console.log(`✅ Validator wallet ${walletId} activated (tx ${txHash || "unknown"})`);
+  return { success: true, txHash, result: res.output };
 };
 
-let localIssuerDetails = {};
-
 exports.addIssuer = async (data) => {
-  const { validatorName, issuerAddress, domain, metadata, fees = "1000stake" } = data;
-  const passphrase = "123456789";
-  const noteValue = typeof metadata === 'string' ? metadata : JSON.stringify(metadata || {});
+  const { walletId, issuerAddress, domain, metadata, fees } = data;
+  const noteValue = typeof metadata === "string" ? metadata : JSON.stringify(metadata || {});
 
   console.log(`📡 [L1_TX] Provisioning Issuer: ${issuerAddress} via --note`);
 
-  const res = await runCLI(
-    "pramaand",
+  const res = await runSignedTx(
     [
       "tx", "issuer", "create-issuer",
       "--address", issuerAddress,
       "--domain", domain,
-      "--from", validatorName,
-      "--note", noteValue, 
-      "--chain-id", "pramaan",
-      "--fees", fees,
-      "--keyring-backend", "file",
-      "--home", "/home/dhaval/edu/.pramaand",
-      "--output", "json", // 🔥 Force JSON output to capture the hash
-      "-y",
+      "--note", noteValue,
+      "--output", "json", // force JSON output to capture the tx hash
     ],
-    { passphrase }
+    { walletId, fees },
   );
 
-  if (res.success) {
-    try {
-      // 🛡️ PARSE THE CLI OUTPUT TO FIND THE HASH
-      const txData = JSON.parse(res.output);
-      const txHash = txData.txhash;
-      
-      console.log(`✅ [L1_CONFIRMED] Transaction Successful!`);
-      console.log(`🔗 [TX_HASH]: ${txHash}`); // 🔥 THIS WILL NOW PRINT IN PM2 LOGS
-      
-      // Update local registry
-      localIssuerDetails[issuerAddress] = JSON.parse(noteValue);
-      
-      return { success: true, hash: txHash, result: res.output };
-    } catch (e) {
-      // Fallback if parsing fails but CLI reported success
-      console.log("📦 CLI Raw Output:", res.output);
-      return { success: true, result: res.output };
-    }
+  if (!res.success) {
+    console.error(`❌ [L1_ERROR] add issuer ${issuerAddress}:`, res.error);
+    return { success: false, error: res.error };
   }
 
-  console.error("❌ [L1_ERROR]:", res.error);
-  return { success: false, error: res.error };
+  try {
+    const txHash = JSON.parse(res.output).txhash;
+    console.log(`✅ [L1_CONFIRMED] Issuer ${issuerAddress} provisioned (tx ${txHash})`);
+    return { success: true, hash: txHash, result: res.output };
+  } catch {
+    // CLI reported success but output was not JSON — still a success.
+    console.log("📦 CLI Raw Output:", res.output);
+    return { success: true, result: res.output };
+  }
+};
+
+exports.revokeIssuer = async (data) => {
+  const { walletId, issuerAddress, fees } = data;
+
+  console.log(`🚫 [L1_TX] Revoking Issuer: ${issuerAddress}`);
+
+  const res = await runSignedTx(
+    ["tx", "issuer", "revoke-issuer", "--address", issuerAddress],
+    { walletId, fees },
+  );
+
+  if (!res.success) {
+    console.error(`❌ Revoke issuer failed for ${issuerAddress}:`, res.error);
+    return { success: false, error: res.error };
+  }
+
+  console.log(`✅ Issuer ${issuerAddress} revoked by wallet ${walletId}`);
+  return { success: true, result: res.output };
 };

@@ -1,16 +1,46 @@
 "use client";
+import { API_URL } from "@/src/lib/config";
 
 import { useEffect, useState } from "react";
+import { useAuthSession } from "@/src/lib/auth/useAuthSession";
+import { AuthShell, type AuthConfig } from "@/src/lib/auth/AuthShell";
+import { ProfileDialog, ProfileButton } from "@/src/lib/auth/ProfileDialog";
+
+// Shared-auth configuration for the Registrar Console (ISSUER role). Keeps its
+// own registration business fields; authentication itself is shared.
+const REGISTRAR_AUTH: AuthConfig = {
+    role: "ISSUER",
+    registerTitle: "Create your registrar account",
+    registerLede: "Register your department office. You'll receive a one-time recovery phrase at the end.",
+    brand: {
+        productName: "PRAMAAN",
+        portalName: "Registrar Console",
+        headline: {
+            login: "Welcome back, registrar.",
+            register: "Set up your department's issuing office.",
+        },
+        text: "Issue and manage verifiable academic certificates for your department under your institution's trust network.",
+        bullets: [
+            "Issue tamper-proof academic certificates",
+            "Maintain a complete record of everything you issue",
+            "Operate under your institution's verified authority",
+        ],
+    },
+    fields: [
+        { name: "registrarName", label: "Registrar name", placeholder: "Full name", section: "Registrar", colSpan: true },
+        { name: "officialEmail", label: "Official email", type: "email", placeholder: "registrar@institution.edu", section: "Registrar", colSpan: true },
+        { name: "departmentName", label: "Department name", placeholder: "e.g. Faculty of Computer Applications", section: "Department", colSpan: true },
+        { name: "institutionName", label: "Institution name", placeholder: "e.g. Delhi University", section: "Department", colSpan: true },
+    ],
+};
 
 export default function RegistrarConsole() {
-    const [session, setSession] = useState<any>(null);
+    const { session, ready, onAuthenticated, signOut } = useAuthSession("issuer_session");
     const [issuerInfo, setIssuerInfo] = useState<any>(null);
     const [collegeInfo, setCollegeInfo] = useState<any>(null);
     const [documents, setDocuments] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
-    const [name, setName] = useState("");
-    const [passphrase, setPassphrase] = useState("");
-    const [created, setCreated] = useState<any>(null);
+    const [showProfile, setShowProfile] = useState(false);
 
     const [education, setEducation] = useState({
         owner: "",
@@ -22,27 +52,22 @@ export default function RegistrarConsole() {
     });
 
     useEffect(() => {
-        const stored = localStorage.getItem("issuer");
-        if (stored) setSession(JSON.parse(stored));
-    }, []);
-
-    useEffect(() => {
         const fetchDetails = async () => {
             try {
-                if (!session?.address) return;
+                if (!session?.accountRef) return;
 
-                const r1 = await fetch("http://localhost:4000/issuers");
+                const r1 = await fetch(`${API_URL}/issuers`);
                 const d1 = await r1.json();
-                const basic = d1.issuers.find((i: any) => i.address === session.address);
+                const basic = d1.issuers.find((i: any) => i.address === session.accountRef);
                 if (!basic) return;
 
                 const validatorAddress = basic.validator;
 
-                const r2 = await fetch(`http://localhost:4000/issuers/${validatorAddress}`);
+                const r2 = await fetch(`${API_URL}/issuers/${validatorAddress}`);
                 const d2 = await r2.json();
-                const dept = d2.issuers.find((i: any) => i.address === session.address);
+                const dept = d2.issuers.find((i: any) => i.address === session.accountRef);
 
-                const r3 = await fetch("http://localhost:4000/proposals");
+                const r3 = await fetch(`${API_URL}/proposals`);
                 const d3 = await r3.json();
                 const proposal = d3.proposals.find((p: any) => p.applicant === validatorAddress);
 
@@ -61,17 +86,17 @@ export default function RegistrarConsole() {
 
     useEffect(() => {
         if (!issuerInfo) return;
-        fetch(`http://localhost:4000/documents?issuer=${issuerInfo.address}`)
+        fetch(`${API_URL}/documents?issuer=${issuerInfo.address}`)
             .then(r => r.json())
             .then(d => setDocuments(d.documents || []));
     }, [issuerInfo]);
 
     const issueCertificate = async () => {
-        if (!issuerInfo) return;
+        if (!issuerInfo || !session) return;
         setLoading(true);
         const docId = `CERT-${Math.floor(10000000 + Math.random() * 90000000)}`;
         try {
-            const res = await fetch("http://localhost:4000/issuer/docreg", {
+            const res = await fetch(`${API_URL}/issuer/docreg`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -79,8 +104,8 @@ export default function RegistrarConsole() {
                     owner: education.owner,
                     metadata: education,
                     type: "education",
-                    issuerName: session.name,
-                    issuerAddress: session.address,
+                    token: session.token,
+                    issuerAddress: session.accountRef,
                 }),
             });
             const data = await res.json();
@@ -91,148 +116,12 @@ export default function RegistrarConsole() {
         setLoading(false);
     };
 
-    const handleLogin = async () => {
-        const res = await fetch("http://localhost:4000/issuer/login", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name, passphrase }),
-        });
-        const data = await res.json();
-        if (data.success) {
-            setSession(data);
-            localStorage.setItem("issuer", JSON.stringify(data));
-        }
-    };
+    const handleLogout = () => signOut();
 
-    const handleLogout = () => {
-        localStorage.removeItem("issuer");
-        setSession(null);
-    };
+    // ── SHARED AUTHENTICATION ──────────────────────────────────────────────────
+    if (!ready) return <div style={{ minHeight: "100vh", background: "#F6F8FB" }} aria-busy="true" />;
+    if (!session) return <AuthShell config={REGISTRAR_AUTH} onAuthenticated={onAuthenticated} />;
 
-    // ── LOGIN SCREEN ──────────────────────────────────────────────────────────
-    if (!session) {
-        return (
-            <div style={{
-                minHeight: "100vh",
-                backgroundColor: "#F8F9FA",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                padding: 24,
-                fontFamily: "'Inter', sans-serif"
-            }}>
-                {/* Top bar */}
-                <div style={{
-                    position: "fixed", top: 0, left: 0, right: 0,
-                    backgroundColor: "#0F2A4A",
-                    padding: "8px 0",
-                    textAlign: "center",
-                    zIndex: 10
-                }}>
-                    <p style={{ color: "#94A3B8", fontSize: 11, letterSpacing: "0.12em", margin: 0, fontWeight: 500 }}>
-                        GOVERNMENT OF INDIA — PRAMAAN NETWORK — REGISTRAR ACCESS PORTAL
-                    </p>
-                </div>
-
-                <div style={{
-                    backgroundColor: "#fff",
-                    border: "1px solid #E2E8F0",
-                    borderRadius: 8,
-                    width: "100%",
-                    maxWidth: 400,
-                    overflow: "hidden",
-                    boxShadow: "0 4px 24px rgba(0,0,0,0.07)"
-                }}>
-                    {/* Card header band */}
-                    <div style={{ height: 4, backgroundColor: "#0F2A4A" }} />
-
-                    <div style={{ padding: 36 }}>
-                        {/* Logo */}
-                        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 32 }}>
-                            <div style={{
-                                width: 40, height: 40, backgroundColor: "#0F2A4A",
-                                borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0
-                            }}>
-                                <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
-                                    <circle cx="14" cy="6" r="4" fill="#F59E0B" />
-                                    <rect x="2" y="22" width="24" height="3" rx="1.5" fill="#CBD5E1" />
-                                    <rect x="5" y="12" width="3" height="10" rx="1" fill="#CBD5E1" />
-                                    <rect x="12.5" y="10" width="3" height="12" rx="1" fill="#CBD5E1" />
-                                    <rect x="20" y="12" width="3" height="10" rx="1" fill="#CBD5E1" />
-                                </svg>
-                            </div>
-                            <div>
-                                <p style={{ fontSize: 16, fontWeight: 700, margin: 0, color: "#0F172A" }}>Pramaan Portal</p>
-                                <p style={{ fontSize: 11, color: "#64748B", margin: 0 }}>Registrar Sign In</p>
-                            </div>
-                        </div>
-
-                        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                            <div>
-                                <label style={labelStyle}>Username</label>
-                                <input
-                                    type="text"
-                                    placeholder="Enter your username"
-                                    onChange={e => setName(e.target.value)}
-                                    style={inputStyle}
-                                />
-                            </div>
-                            <div>
-                                <label style={labelStyle}>Password</label>
-                                <input
-                                    type="password"
-                                    placeholder="Enter your password"
-                                    onChange={e => setPassphrase(e.target.value)}
-                                    style={inputStyle}
-                                    onKeyDown={e => e.key === "Enter" && handleLogin()}
-                                />
-                            </div>
-                            <button
-                                onClick={handleLogin}
-                                style={{
-                                    marginTop: 8,
-                                    width: "100%",
-                                    padding: "11px 0",
-                                    fontSize: 13,
-                                    fontWeight: 600,
-                                    letterSpacing: "0.04em",
-                                    backgroundColor: "#0F2A4A",
-                                    color: "#fff",
-                                    border: "none",
-                                    borderRadius: 6,
-                                    cursor: "pointer",
-                                }}
-                            >
-                                Sign In
-                            </button>
-                            <button
-                                onClick={async () => {
-                                    const res = await fetch("http://localhost:4000/issuer/create", { method: "POST" });
-                                    const data = await res.json();
-                                    if (data.success) setCreated(data);
-                                }}
-                                className="border-2 border-[#002147] text-[#002147] py-4 font-black uppercase text-[10px] tracking-widest hover:bg-slate-50 transition-all"
-                            >
-                                Initialize ID
-                            </button>
-                        </div>
-
-                        {created && (
-                            <div className="mt-6 p-4 bg-slate-900 border-b-4 border-emerald-500 font-mono text-[10px] space-y-3 text-white">
-                                <div><p className="text-slate-500 uppercase">Address:</p><p className="text-emerald-400 font-bold break-all">{created.address}</p></div>
-                                <div><p className="text-slate-500 uppercase">Passphrase:</p><p className="text-blue-300 font-bold italic">{created.passphrase}</p></div>
-                                <div className="text-[8px] text-slate-400 italic mt-2 opacity-60 uppercase">Save Mnemonic Safely: {created.mnemonic}</div>
-                            </div>
-                        )}
-
-                        <p style={{ fontSize: 11, color: "#94A3B8", textAlign: "center", marginTop: 24, marginBottom: 0 }}>
-                            Access is restricted to authorised personnel only.
-                        </p>
-                    </div>
-                </div>
-            </div>
-        );
-    }
 
     // ── MAIN CONSOLE ──────────────────────────────────────────────────────────
     return (
@@ -288,9 +177,10 @@ export default function RegistrarConsole() {
                             }}>
                                 <span style={{ width: 7, height: 7, borderRadius: "50%", backgroundColor: "#059669", display: "inline-block" }} />
                                 <span style={{ fontSize: 12, fontWeight: 600, color: "#065F46" }}>
-                                    {issuerInfo?.coordinator || session.name}
+                                    {issuerInfo?.coordinator || session.profile?.registrarName || session.username}
                                 </span>
                             </div>
+                            <ProfileButton onClick={() => setShowProfile(true)} />
                             <button onClick={handleLogout} style={{
                                 padding: "7px 14px", fontSize: 12, fontWeight: 600,
                                 border: "1px solid #E2E8F0", borderRadius: 6,
@@ -302,6 +192,15 @@ export default function RegistrarConsole() {
                     </div>
                 </div>
             </header>
+
+            {showProfile && (
+                <ProfileDialog
+                    session={session}
+                    editableFields={REGISTRAR_AUTH.fields}
+                    onClose={() => setShowProfile(false)}
+                    onExpired={handleLogout}
+                />
+            )}
 
             <main style={{ maxWidth: 1200, margin: "0 auto", padding: "28px 32px" }}>
 

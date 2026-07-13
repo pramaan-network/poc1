@@ -1,58 +1,32 @@
 "use client";
+import { API_URL } from "@/src/lib/config";
 
 import { useEffect, useState, useMemo } from "react";
 
+type AuthorityKey = "authority1" | "authority2" | "authority3";
+
+// `address` is used only to match this authority against the on-chain
+// `approvals` list returned by /proposals — it is never rendered.
+const AUTHORITIES: Record<AuthorityKey, { label: string; accent: string; address: string }> = {
+    authority1: { label: "Authority 1", accent: "#B45309", address: "pramaan1ul7jfgh3pluh9vdr3lqm2fpgxun6fxxa2gnnla" },
+    authority2: { label: "Authority 2", accent: "#1D4ED8", address: "pramaan1h5vtwk0qnamsl0jyymza5rngfe5zna82v4umqn" },
+    authority3: { label: "Authority 3", accent: "#065F46", address: "pramaan1rttr7ujx6d3tknrm4kyga4urmevx6lar7ns44z" },
+};
+
 export default function MoEPortal() {
     const [proposals, setProposals] = useState<any[]>([]);
-    const [activeAuth, setActiveAuth] = useState<"MOE" | "UGC" | "NAAC">("MOE");
+    const [activeAuth, setActiveAuth] = useState<AuthorityKey>("authority1");
     const [loading, setLoading] = useState(false);
-    const [authorityInfo, setAuthorityInfo] = useState<any>(null);
-    const [verifying, setVerifying] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "ACTIVE">("ALL");
 
-    const authorities = {
-        MOE: {
-            address: "pramaan12hmg4am3n2z54x47dy30nafky4x0vkg64engx6",
-            keyName: "auth_f57a0788",
-            label: "Ministry of Education",
-            short: "MOE",
-            accent: "#B45309",
-        },
-        UGC: {
-            address: "pramaan1u94h7aklyydzwndkq5fshal3wm7qqa8je9avex",
-            keyName: "auth_9df50fb2",
-            label: "University Grants Commission",
-            short: "UGC",
-            accent: "#1D4ED8",
-        },
-        NAAC: {
-            address: "pramaan1sf5hjylufz3r4mkkxk0cgypnc6a82xu58f8g8q",
-            keyName: "auth_cd1c2ced",
-            label: "National Assessment & Accreditation",
-            short: "NAAC",
-            accent: "#065F46",
-        }
-    };
-
-    const verifyAuthority = async () => {
-        setVerifying(true);
-        try {
-            const addr = authorities[activeAuth].address;
-            const res = await fetch(`http://localhost:4000/authority/details?address=${addr}`);
-            const data = await res.json();
-            if (data.success) setAuthorityInfo(data.identity);
-        } catch (e) { console.error("Authority verification failed", e); }
-        setVerifying(false);
-    };
-
     const fetchProposals = async () => {
         try {
-            const pRes = await fetch("http://localhost:4000/proposals");
+            const pRes = await fetch(`${API_URL}/proposals`);
             const pData = await pRes.json();
             const rawProposals = pData.proposals || [];
 
-            const vRes = await fetch("http://localhost:4000/validators");
+            const vRes = await fetch(`${API_URL}/validators`);
             const vData = await vRes.json();
             const liveValidators = vData.validators || [];
 
@@ -70,16 +44,18 @@ export default function MoEPortal() {
 
     const approveProposal = async (proposalId: string) => {
         setLoading(true);
-        const keyName = authorities[activeAuth].keyName;
         try {
-            const res = await fetch("http://localhost:4000/authority/approve", {
+            const res = await fetch(`${API_URL}/authority/approve`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: keyName, proposalId }),
+                body: JSON.stringify({
+                    authority: activeAuth,
+                    proposalId
+                })
             });
             const data = await res.json();
             if (data.success) {
-                alert(`Approval recorded by ${activeAuth}`);
+                alert(`Approval recorded by ${AUTHORITIES[activeAuth].label}`);
                 fetchProposals();
             } else {
                 alert(`Error: ${data.error}`);
@@ -93,29 +69,17 @@ export default function MoEPortal() {
 
         return proposals.filter(p => {
 
-            // 🔥 Parse metadata safely
             let details: any = null;
             try {
                 details = p.data ? JSON.parse(p.data) : null;
             } catch { }
 
-            // 🔥 Build searchable fields
             const fields = [
-                // Status
                 p.isLive ? "active validator" : "pending approval",
-
-                // Proposal
                 `proposal ${p.id}`,
                 String(p.id),
-
-                // Name
                 p.moniker || "",
                 details?.moniker || "",
-
-                // Address
-                p.address || "",
-
-                // Metadata
                 details?.website || "",
                 details?.accreditation_id || "",
                 details?.location || "",
@@ -134,14 +98,13 @@ export default function MoEPortal() {
         });
     }, [proposals, searchQuery, statusFilter]);
 
-    useEffect(() => { verifyAuthority(); }, [activeAuth]);
     useEffect(() => {
         fetchProposals();
         const interval = setInterval(fetchProposals, 4000);
         return () => clearInterval(interval);
     }, []);
 
-    const auth = authorities[activeAuth];
+    const auth = AUTHORITIES[activeAuth];
 
     return (
         <div style={{
@@ -158,7 +121,7 @@ export default function MoEPortal() {
                 textAlign: "center"
             }}>
                 <p style={{ color: "#94A3B8", fontSize: 11, letterSpacing: "0.12em", margin: 0, fontWeight: 500 }}>
-                    GOVERNMENT OF INDIA — PRAMAAN NETWORK — OFFICIAL GOVERNANCE PORTAL
+                    PRAMAAN NETWORK — AUTHORITY PORTAL
                 </p>
             </div>
 
@@ -193,7 +156,7 @@ export default function MoEPortal() {
                             </div>
                             <div>
                                 <h1 style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.3px", margin: 0, color: "#0F172A" }}>
-                                    Pramaan Governance Portal
+                                    Authority Portal
                                 </h1>
                                 <p style={{ fontSize: 11, color: "#64748B", margin: "2px 0 0", letterSpacing: "0.05em" }}>
                                     University Approval & Registry
@@ -211,20 +174,20 @@ export default function MoEPortal() {
                                 overflow: "hidden",
                                 backgroundColor: "#F8FAFC"
                             }}>
-                                {(["MOE", "UGC", "NAAC"] as const).map(role => (
-                                    <button key={role} onClick={() => setActiveAuth(role)} style={{
+                                {(Object.keys(AUTHORITIES) as AuthorityKey[]).map((key, i) => (
+                                    <button key={key} onClick={() => setActiveAuth(key)} style={{
                                         padding: "8px 20px",
                                         fontSize: 12,
                                         fontWeight: 600,
                                         letterSpacing: "0.06em",
                                         border: "none",
-                                        borderRight: role !== "NAAC" ? "1px solid #E2E8F0" : "none",
+                                        borderRight: i !== 2 ? "1px solid #E2E8F0" : "none",
                                         cursor: "pointer",
                                         transition: "all 0.15s",
-                                        backgroundColor: activeAuth === role ? "#0F2A4A" : "transparent",
-                                        color: activeAuth === role ? "#fff" : "#64748B",
+                                        backgroundColor: activeAuth === key ? "#0F2A4A" : "transparent",
+                                        color: activeAuth === key ? "#fff" : "#64748B",
                                     }}>
-                                        {role}
+                                        {AUTHORITIES[key].label}
                                     </button>
                                 ))}
                             </div>
@@ -245,8 +208,6 @@ export default function MoEPortal() {
                             flexShrink: 0
                         }} />
                         <span style={{ fontSize: 12, fontWeight: 600, color: "#0F172A" }}>{auth.label}</span>
-                        <span style={{ color: "#CBD5E1", fontSize: 12 }}>•</span>
-                        <span style={{ fontSize: 11, color: "#94A3B8", fontFamily: "monospace" }}>{auth.address}</span>
                     </div>
                 </div>
             </header>
@@ -273,7 +234,7 @@ export default function MoEPortal() {
                                 </svg>
                                 <input
                                     type="text"
-                                    placeholder="Search by institution name or address..."
+                                    placeholder="Search by institution name..."
                                     value={searchQuery}
                                     onChange={e => setSearchQuery(e.target.value)}
                                     style={{
@@ -334,7 +295,7 @@ export default function MoEPortal() {
                                     activeAuth={activeAuth}
                                     loading={loading}
                                     onApprove={approveProposal}
-                                    authorities={authorities}
+                                    authorities={AUTHORITIES}
                                 />
                             ))
                         }
@@ -356,88 +317,31 @@ export default function MoEPortal() {
                                 <div style={{ height: 4, backgroundColor: auth.accent }} />
 
                                 <div style={{ padding: 24 }}>
-                                    {verifying ? (
-                                        <div style={{ padding: "48px 0", textAlign: "center" }}>
-                                            <div style={{
-                                                width: 24, height: 24,
-                                                border: "2px solid #E2E8F0",
-                                                borderTopColor: "#0F2A4A",
-                                                borderRadius: "50%",
-                                                animation: "spin 0.8s linear infinite",
-                                                margin: "0 auto 12px"
-                                            }} />
-                                            <p style={{ fontSize: 12, color: "#94A3B8", margin: 0 }}>Verifying on-chain identity...</p>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+                                        <div style={{
+                                            width: 40, height: 40, borderRadius: 6,
+                                            backgroundColor: auth.accent + "18",
+                                            display: "flex", alignItems: "center", justifyContent: "center",
+                                            flexShrink: 0
+                                        }}>
+                                            <span style={{ fontSize: 14, fontWeight: 700, color: auth.accent }}>{auth.label.replace("Authority ", "A")}</span>
                                         </div>
-                                    ) : (
-                                        <>
-                                            <div style={{ marginBottom: 20 }}>
-                                                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
-                                                    <div style={{
-                                                        width: 40, height: 40, borderRadius: 6,
-                                                        backgroundColor: auth.accent + "18",
-                                                        display: "flex", alignItems: "center", justifyContent: "center",
-                                                        flexShrink: 0
-                                                    }}>
-                                                        <span style={{ fontSize: 14, fontWeight: 700, color: auth.accent }}>{auth.short}</span>
-                                                    </div>
-                                                    <div>
-                                                        <p style={{ fontSize: 15, fontWeight: 700, margin: 0, color: "#0F172A" }}>
-                                                            {authorityInfo?.fn || authorityInfo?.n || auth.label}
-                                                        </p>
-                                                        <p style={{ fontSize: 11, color: "#64748B", margin: "2px 0 0" }}>{auth.label}</p>
-                                                    </div>
-                                                </div>
-                                            </div>
-
-                                            <div style={{ display: "flex", flexDirection: "column", gap: 0, borderTop: "1px solid #F1F5F9" }}>
-                                                <InfoRow label="Status">
-                                                    <span style={{
-                                                        display: "inline-flex", alignItems: "center", gap: 5,
-                                                        fontSize: 12, fontWeight: 600,
-                                                        color: "#065F46",
-                                                        backgroundColor: "#D1FAE5",
-                                                        padding: "3px 8px", borderRadius: 4
-                                                    }}>
-                                                        <span style={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: "#059669", display: "inline-block" }} />
-                                                        Active
-                                                    </span>
-                                                </InfoRow>
-                                                <InfoRow label="Trust Tier">
-                                                    <span style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>
-                                                        {authorityInfo?.v || "Tier 1"}
-                                                    </span>
-                                                </InfoRow>
-                                                <InfoRow label="Chain ID">
-                                                    <span style={{ fontSize: 11, fontFamily: "monospace", color: "#475569" }}>
-                                                        {authorityInfo?.id || "—"}
-                                                    </span>
-                                                </InfoRow>
-                                                <InfoRow label="Portal">
-                                                    <a href="#" style={{ fontSize: 12, color: "#1D4ED8", textDecoration: "underline" }}>
-                                                        {authorityInfo?.url || "pramaan.gov.in"}
-                                                    </a>
-                                                </InfoRow>
-                                            </div>
-
-                                            <div style={{
-                                                marginTop: 20, padding: 14,
-                                                backgroundColor: "#F8FAFC",
-                                                border: "1px solid #E2E8F0",
-                                                borderRadius: 6
-                                            }}>
-                                                <p style={{ fontSize: 10, color: "#94A3B8", fontWeight: 600, margin: "0 0 6px", letterSpacing: "0.08em" }}>
-                                                    BLOCKCHAIN ADDRESS
-                                                </p>
-                                                <p style={{
-                                                    fontSize: 10, fontFamily: "monospace",
-                                                    color: "#475569", wordBreak: "break-all",
-                                                    margin: 0, lineHeight: 1.6
+                                        <div>
+                                            <p style={{ fontSize: 15, fontWeight: 700, margin: 0, color: "#0F172A" }}>
+                                                {auth.label}
+                                            </p>
+                                            <p style={{ fontSize: 11, color: "#64748B", margin: "2px 0 0" }}>
+                                                <span style={{
+                                                    display: "inline-flex", alignItems: "center", gap: 5,
+                                                    fontSize: 12, fontWeight: 600,
+                                                    color: "#065F46",
                                                 }}>
-                                                    {auth.address}
-                                                </p>
-                                            </div>
-                                        </>
-                                    )}
+                                                    <span style={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: "#059669", display: "inline-block" }} />
+                                                    Ready to sign
+                                                </span>
+                                            </p>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
 
@@ -463,19 +367,6 @@ export default function MoEPortal() {
                 * { box-sizing: border-box; }
                 input::placeholder { color: #94A3B8; }
             `}</style>
-        </div>
-    );
-}
-
-function InfoRow({ label, children }: { label: string; children: React.ReactNode }) {
-    return (
-        <div style={{
-            display: "flex", justifyContent: "space-between", alignItems: "center",
-            padding: "10px 0",
-            borderBottom: "1px solid #F1F5F9"
-        }}>
-            <span style={{ fontSize: 12, color: "#64748B" }}>{label}</span>
-            {children}
         </div>
     );
 }
@@ -506,24 +397,20 @@ function ProposalCard({ p, activeAuth, loading, onApprove, authorities }: any) {
         catch { return null; }
     }, [p.data]);
 
-    const votes = {
-        moe: approvals.some((a: string) => a.trim() === authorities.MOE.address),
-        ugc: approvals.some((a: string) => a.trim() === authorities.UGC.address),
-        naac: approvals.some((a: string) => a.toLowerCase() === authorities.NAAC.address.toLowerCase()),
-    };
-
+    // Approvals come back as addresses on-chain; the portal only needs the
+    // count and whether the currently active authority has already signed.
+    const totalSigs = approvals.length;
     const isSignedByMe = approvals.some(
         (a: string) => a.trim() === authorities[activeAuth].address
     );
     const isActive = p.isLive === true || p.status === "ACTIVATED";
-    const totalSigs = approvals.length;
 
     const [showIssuers, setShowIssuers] = useState(false);
     const [issuers, setIssuers] = useState<any[]>([]);
 
     useEffect(() => {
         if (isActive) {
-            fetch(`http://localhost:4000/issuers/${p.address}`)
+            fetch(`${API_URL}/issuers/${p.address}`)
                 .then(r => r.json())
                 .then(d => setIssuers(d.issuers || []))
                 .catch(console.error);
@@ -574,18 +461,10 @@ function ProposalCard({ p, activeAuth, loading, onApprove, authorities }: any) {
                         }}>
                             {details?.moniker || p.moniker || "Institution"}
                         </h3>
-                        <p style={{ fontSize: 11, fontFamily: "monospace", color: "#94A3B8", margin: 0 }}>
-                            {p.address?.slice(0, 28)}...
-                        </p>
                     </div>
 
                     {/* Approval Signatures */}
                     <div style={{ textAlign: "right" }}>
-                        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", marginBottom: 6 }}>
-                            <ApprovalBadge label="MOE" active={votes.moe} color={authorities.MOE.accent} />
-                            <ApprovalBadge label="UGC" active={votes.ugc} color={authorities.UGC.accent} />
-                            <ApprovalBadge label="NAAC" active={votes.naac} color={authorities.NAAC.accent} />
-                        </div>
                         <p style={{
                             fontSize: 11, margin: 0,
                             color: totalSigs >= 3 ? "#059669" : "#D97706",
@@ -600,7 +479,7 @@ function ProposalCard({ p, activeAuth, loading, onApprove, authorities }: any) {
                 {details && (
                     <div style={{
                         display: "grid",
-                        gridTemplateColumns: "repeat(4, 1fr)",
+                        gridTemplateColumns: "repeat(3, 1fr)",
                         gap: 1,
                         backgroundColor: "#F1F5F9",
                         border: "1px solid #E2E8F0",
@@ -612,7 +491,6 @@ function ProposalCard({ p, activeAuth, loading, onApprove, authorities }: any) {
                             { label: "Website", value: details.website },
                             { label: "Accreditation ID", value: details.accreditation_id || "N/A" },
                             { label: "Location", value: details.location || "India" },
-                            { label: "Domain", value: p.domain },
                         ].map((item, i) => (
                             <div key={i} style={{ backgroundColor: "#fff", padding: "10px 12px" }}>
                                 <p style={{ fontSize: 10, color: "#94A3B8", fontWeight: 600, margin: "0 0 3px", letterSpacing: "0.07em" }}>
@@ -650,9 +528,7 @@ function ProposalCard({ p, activeAuth, loading, onApprove, authorities }: any) {
                                 color: isSignedByMe ? "#94A3B8" : "#fff",
                             }}
                         >
-                            {isSignedByMe
-                                ? "✓  Approval already submitted"
-                                : `Approve as ${activeAuth}`}
+                            {isSignedByMe ? "✓  Approval already submitted" : "Approve"}
                         </button>
                     ) : (
                         <div style={{ display: "flex", gap: 10 }}>
@@ -720,33 +596,10 @@ function ProposalCard({ p, activeAuth, loading, onApprove, authorities }: any) {
                             <p style={{ fontSize: 12, fontWeight: 600, color: "#0F172A", margin: "0 0 6px" }}>
                                 {iss.domain || "Academic Department"}
                             </p>
-                            <p style={{
-                                fontSize: 10, fontFamily: "monospace", color: "#94A3B8",
-                                margin: 0, wordBreak: "break-all", lineHeight: 1.5
-                            }}>
-                                {iss.address}
-                            </p>
                         </div>
                     ))}
                 </div>
             )}
-        </div>
-    );
-}
-
-function ApprovalBadge({ label, active, color }: any) {
-    return (
-        <div style={{
-            width: 36, height: 24,
-            borderRadius: 4,
-            border: `1px solid ${active ? color : "#E2E8F0"}`,
-            backgroundColor: active ? color + "18" : "#F8FAFC",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            fontSize: 10, fontWeight: 700, letterSpacing: "0.04em",
-            color: active ? color : "#CBD5E1",
-            transition: "all 0.2s"
-        }}>
-            {label}
         </div>
     );
 }

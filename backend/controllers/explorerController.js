@@ -1,30 +1,19 @@
 const memory = require("../state/memory");
-const { execSync } = require("child_process");
-const blockService = require("../services/blockService");
+const { querySync } = require("../core/executor");
 
 /* ================= HELPERS ================= */
-function run(cmd) {
-  try {
-    const res = execSync(cmd, { encoding: "utf-8" });
-    return JSON.parse(res);
-  } catch (err) {
-    console.error(`CLI Error: ${cmd}`, err.message);
-    return null;
-  }
-}
-
 function parse(m) {
-  try { return typeof m === "string" ? JSON.parse(m) : m; } 
+  try { return typeof m === "string" ? JSON.parse(m) : m; }
   catch { return {}; }
 }
 
 /* ================= CORE DATA FETCH ================= */
 function getChainData() {
-  const docs = run("pramaand query docreg query-documents --output json")?.documents || [];
-  const validators = run("pramaand query validatorreg validators --output json")?.validators || [];
-  const issuers = run("pramaand query issuer issuers --output json")?.issuers || [];
-  const authorities = run("pramaand query authority authorities --output json")?.authorities || [];
-  const proposals = run("pramaand query validatorreg proposals --output json")?.proposals || [];
+  const docs = querySync("query docreg query-documents --output json")?.documents || [];
+  const validators = querySync("query validatorreg validators --output json")?.validators || [];
+  const issuers = querySync("query issuer issuers --output json")?.issuers || [];
+  const authorities = querySync("query authority authorities --output json")?.authorities || [];
+  const proposals = querySync("query validatorreg proposals --output json")?.proposals || [];
 
   return {
     documents: docs.map((d) => ({ ...d, metadata: parse(d.metadata) })),
@@ -104,10 +93,10 @@ exports.getBlockDetail = async (req, res) => {
     const { height } = req.params;
     
     // 1. Get Block Header - Added --type=height 🛡️
-    const blockRes = run(`pramaand query block --type=height ${height} --output json`);
-    
+    const blockRes = querySync(`query block --type=height ${height} --output json`);
+
     // 2. Get Transaction Details
-    const txsRes = run(`pramaand query txs --query "tx.height=${height}" --output json`);
+    const txsRes = querySync(`query txs --query "tx.height=${height}" --output json`);
 
     if (!blockRes) return res.status(404).json({ error: "Block not found" });
 
@@ -127,7 +116,7 @@ exports.getBlockDetail = async (req, res) => {
 exports.getTxDetail = async (req, res) => {
   try {
     const { hash } = req.params;
-    const out = run(`pramaand query tx ${hash} --output json`);
+    const out = querySync(`query tx ${hash} --output json`);
     if (!out) return res.status(404).json({ error: "Transaction not found" });
     res.json(out.tx_response || out);
   } catch (e) {
@@ -139,7 +128,7 @@ exports.getTxDetail = async (req, res) => {
 exports.getIssuerDetail = async (req, res) => {
   try {
     const { address } = req.params;
-    const out = run("pramaand query issuer issuers --output json");
+    const out = querySync("query issuer issuers --output json");
     const issuer = (out?.issuers || []).find(i => i.address === address);
     if (!issuer) return res.status(404).json({ error: "Issuer not found" });
     res.json(issuer);

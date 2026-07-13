@@ -1,4 +1,5 @@
 "use client";
+import { API_URL } from "@/src/lib/config";
 
 import { useEffect, useState } from "react";
 
@@ -21,13 +22,13 @@ type PreviousDoc = {
 
 type Session = {
   address: string;
-  name: string;
+  walletId: string;
 };
 
 export default function UserPage() {
   const [session, setSession] = useState<Session | null>(null);
   const [documents, setDocuments] = useState<any[]>([]);
-  const [name, setName] = useState("");
+  const [walletId, setWalletId] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [created, setCreated] = useState<any>(null);
   const [selectedTx, setSelectedTx] = useState<any>(null);
@@ -46,11 +47,11 @@ export default function UserPage() {
 
   useEffect(() => {
     if (!session) return;
-    fetch(`http://localhost:4000/users/documents/${session.address}`)
+    fetch(`${API_URL}/users/documents/${session.address}`)
       .then((r) => r.json())
       .then((d) => setDocuments(d.documents || []));
 
-    fetch(`http://localhost:4000/users/previously-owned/${session.address}`)
+    fetch(`${API_URL}/users/previously-owned/${session.address}`)
       .then((r) => r.json())
       .then((d) => setPreviousDocs(d.documents || []));
   }, [session]);
@@ -58,7 +59,7 @@ export default function UserPage() {
   useEffect(() => {
     if (!documents.length) return;
     documents.forEach((doc) => {
-      fetch(`http://localhost:4000/documents/full-history/${doc.id}`)
+      fetch(`${API_URL}/documents/full-history/${doc.id}`)
         .then((r) => r.json())
         .then((d) => {
           setHistoryMap((prev) => ({ ...prev, [doc.id]: d.timeline || [] }));
@@ -67,7 +68,7 @@ export default function UserPage() {
   }, [documents]);
 
   const openTx = async (hash: string) => {
-    const res = await fetch(`http://localhost:4000/tx/${hash}`);
+    const res = await fetch(`${API_URL}/tx/${hash}`);
     const data = await res.json();
     setSelectedTx(data);
     setShowTx(true);
@@ -120,11 +121,11 @@ export default function UserPage() {
               <span className="w-8 h-1 bg-[#002147]" /> Secure Access
             </h2>
             <div className="space-y-6">
-              <input 
-                placeholder="USER_NAME" 
-                className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]" 
-                value={name}
-                onChange={(e) => setName(e.target.value)} 
+              <input
+                placeholder="WALLET_ID"
+                className="w-full bg-slate-50 border-2 border-slate-200 p-4 font-bold text-sm outline-none focus:border-[#002147]"
+                value={walletId}
+                onChange={(e) => setWalletId(e.target.value)}
               />
               <input 
                 type="password" 
@@ -135,15 +136,15 @@ export default function UserPage() {
               />
               <button 
                 onClick={async () => {
-                  const res = await fetch("http://localhost:4000/users/login", {
+                  const res = await fetch(`${API_URL}/users/login`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ name, passphrase }),
+                    body: JSON.stringify({ walletId, passphrase }),
                   });
                   const data = await res.json();
-                  if (data.success) { 
-                    setSession(data); 
-                    localStorage.setItem("user", JSON.stringify(data)); 
+                  if (data.success) {
+                    setSession(data);
+                    localStorage.setItem("user", JSON.stringify(data));
                   } else {
                     alert("Login failed: Authentication protocol rejected credentials.");
                   }
@@ -159,7 +160,7 @@ export default function UserPage() {
             <h3 className="text-sm font-black text-slate-400 uppercase mb-4 tracking-widest italic">Identity Generation</h3>
             <button
               onClick={async () => {
-                const res = await fetch("http://localhost:4000/users/create", { method: "POST" });
+                const res = await fetch(`${API_URL}/users/create`, { method: "POST" });
                 const data = await res.json(); 
                 if (data.success) setCreated(data);
               }}
@@ -170,7 +171,7 @@ export default function UserPage() {
             {created && (
               <div className="mt-6 p-4 bg-white border border-emerald-200 animate-in slide-in-from-top-2">
                 <div className="text-[10px] font-mono text-emerald-700 space-y-1">
-                  <div className="font-bold uppercase">Name: {created.name}</div>
+                  <div className="font-bold uppercase">Wallet ID: {created.walletId}</div>
                   <div className="break-all font-bold opacity-60 italic">Addr: {created.address}</div>
                   <div className="font-bold">Pass: {created.passphrase}</div>
                   <div className="text-[9px] mt-2 text-red-500 font-bold border-t border-red-100 pt-2">{created.mnemonic}</div>
@@ -260,10 +261,10 @@ export default function UserPage() {
                         />
                         <button 
                           onClick={async () => {
-                            const res = await fetch("http://localhost:4000/users/transfer", {
+                            const res = await fetch(`${API_URL}/users/transfer`, {
                               method: "POST",
                               headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({ id: d.id, newOwner: newOwnerMap[d.id], userName: session.name }),
+                              body: JSON.stringify({ id: d.id, newOwner: newOwnerMap[d.id], walletId: session.walletId }),
                             });
                             const data = await res.json();
                             if (data.success) { 

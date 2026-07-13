@@ -1,793 +1,561 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { API_URL } from "@/src/lib/config";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAuthSession, type AuthSession } from "@/src/lib/auth/useAuthSession";
+import {
+  AuthShell,
+  AuthStyles,
+  Field,
+  Button,
+  Alert,
+  SectionLabel,
+  Logo,
+  type AuthConfig,
+} from "@/src/lib/auth/AuthShell";
+import { ProfileDialog, ProfileButton } from "@/src/lib/auth/ProfileDialog";
 
-export default function UniversityNode() {
-    const [created, setCreated] = useState<any>(null);
-    const [login, setLogin] = useState({ name: "", passphrase: "" });
-    const [validator, setValidator] = useState<any>(null);
-    const [domain, setDomain] = useState("education");
+/* ==========================================================================
+   University Node — Validator Portal for PRAMAAN.
+   Authentication is fully delegated to the shared AuthShell / useAuthSession.
+   This file keeps ONLY the validator business workflow (apply → activate →
+   register departments), authorized by the shared session token. No blockchain
+   terminology is surfaced.
+   ========================================================================== */
 
-    const [metadata, setMetadata] = useState({
-        moniker: "",
-        website: "",
-        accreditation_id: "",
-        location: ""
-    });
+const UNIVERSITY_AUTH: AuthConfig = {
+  role: "VALIDATOR",
+  registerTitle: "Create your institution account",
+  registerLede: "Takes about two minutes. You'll receive a one-time recovery phrase at the end.",
+  brand: {
+    productName: "PRAMAAN",
+    portalName: "University Node",
+    headline: {
+      login: "Welcome back to your institution console.",
+      register: "Bring your institution onto the trusted network.",
+    },
+    text: "Issue and manage verifiable academic credentials for your departments, backed by a national trust network — no technical setup required.",
+    bullets: [
+      "Register departments and manage issuing rights",
+      "Track your institution's approval status in real time",
+      "Review every credential issued under your institution",
+    ],
+  },
+  fields: [
+    { name: "organizationName", label: "Organization name", placeholder: "e.g. Delhi University", section: "Institution", colSpan: true },
+    {
+      name: "organizationType", label: "Organization type", type: "select", section: "Institution", colSpan: true,
+      options: ["University", "Deemed University", "Autonomous College", "Affiliated College", "Institute of National Importance", "Research Institution", "Other"],
+    },
+    { name: "administratorName", label: "Administrator name", placeholder: "Full name", section: "Administrator", colSpan: true },
+    { name: "administratorEmail", label: "Administrator email", type: "email", placeholder: "admin@institution.edu", section: "Administrator", colSpan: true },
+  ],
+};
 
-    const [validators, setValidators] = useState<any[]>([]);
-    const [issuerAddress, setIssuerAddress] = useState("");
-    const [issuerName, setIssuerName] = useState("");
-    const [issuers, setIssuers] = useState<any[]>([]);
-    const [selectedIssuer, setSelectedIssuer] = useState<any>(null);
-    const [issuerDocs, setIssuerDocs] = useState<any[]>([]);
-    const [allProposals, setAllProposals] = useState<any[]>([]);
-    const [loading, setLoading] = useState(false);
+const TOTAL_REQUIRED_SIGNATURES = 3;
 
-    const TOTAL_REQUIRED_SIGNATURES = 3;
-
-    const validatorEntry = validators.find(v => v.address === validator?.address);
-    const myProposal = allProposals.find(p => p.applicant === validator?.address);
-    const hasApplied = !!myProposal;
-    const isApprovedByCouncil = (myProposal?.approvals?.length || 0) >= TOTAL_REQUIRED_SIGNATURES;
-    const isNodeActive = validatorEntry?.isLive === true;
-    const activeDomain = myProposal?.domain || domain;
-
-    useEffect(() => {
-        const saved = localStorage.getItem("validator");
-        if (saved) setValidator(JSON.parse(saved));
-    }, []);
-
-    const fetchData = async () => {
-        try {
-            const vRes = await fetch("http://localhost:4000/validators");
-            const vData = await vRes.json();
-            setValidators(vData.validators || []);
-            const pRes = await fetch("http://localhost:4000/proposals");
-            const pData = await pRes.json();
-            setAllProposals(pData.proposals || []);
-        } catch (e) { console.error("Sync error:", e); }
-    };
-
-    useEffect(() => {
-        fetchData();
-        const interval = setInterval(fetchData, 4000);
-        return () => clearInterval(interval);
-    }, []);
-
-    useEffect(() => {
-        if (validator && isNodeActive) {
-            fetch(`http://localhost:4000/issuers/${validator.address}`)
-                .then(r => r.json())
-                .then(d => setIssuers(d.issuers || []));
-        }
-    }, [validator, isNodeActive]);
-
-    useEffect(() => {
-        if (selectedIssuer) {
-            fetch(`http://localhost:4000/documents?issuer=${selectedIssuer.address}`)
-                .then(r => r.json())
-                .then(d => setIssuerDocs(d.documents || []));
-        }
-    }, [selectedIssuer]);
-
-    const createValidator = async () => {
-        const res = await fetch("http://localhost:4000/validator/create", { method: "POST" });
-        const data = await res.json();
-        if (data.success) setCreated(data);
-    };
-
-    const loginValidator = async () => {
-        const res = await fetch("http://localhost:4000/validator/login", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(login),
-        });
-        const data = await res.json();
-        if (data.success) {
-            setValidator(data);
-            localStorage.setItem("validator", JSON.stringify(data));
-        } else alert("Login failed. Please check your credentials.");
-    };
-
-    const applyValidator = async () => {
-        if (!metadata.moniker || !metadata.website) return alert("University name and website are required.");
-        setLoading(true);
-        try {
-            const res = await fetch("http://localhost:4000/validator/apply", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ name: validator.name, domain, data: JSON.stringify(metadata) }),
-            });
-            const data = await res.json();
-            if (data.success) fetchData();
-        } catch (e) { console.error(e); }
-        setLoading(false);
-    };
-
-    const activateValidator = async (proposalId: string) => {
-        const res = await fetch("http://localhost:4000/validator/activate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: validator.name, proposalId }),
-        });
-        const data = await res.json();
-        if (data.success) alert("Node activated successfully.");
-    };
-
-    const addIssuer = async () => {
-        if (!issuerAddress || !issuerName) return alert("All fields are required.");
-        const issuerMetadata = {
-            moniker: issuerName,
-            coordinator: metadata.location,
-            email: metadata.website
-        };
-        setLoading(true);
-        try {
-            const res = await fetch("http://localhost:4000/validator/add-issuer", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    validatorName: validator.name,
-                    issuerAddress,
-                    domain: activeDomain,
-                    metadata: JSON.stringify(issuerMetadata)
-                }),
-            });
-            const data = await res.json();
-            if (data.success) {
-                alert("Department registered successfully.");
-                setIssuerName("");
-                setIssuerAddress("");
-                fetchData();
-            } else {
-                alert(`Error: ${data.error}`);
-            }
-        } catch (e) {
-            console.error(e);
-            alert("Connection error. Please try again.");
-        }
-        setLoading(false);
-    };
-
-    // ── UNAUTHENTICATED VIEW ──────────────────────────────────────────────────
-    if (!validator) {
-        return (
-            <div style={{ minHeight: "100vh", backgroundColor: "#F8F9FA", fontFamily: "'Inter', sans-serif" }}>
-                {/* Top bar */}
-                <div style={{ backgroundColor: "#0F2A4A", padding: "8px 0", textAlign: "center" }}>
-                    <p style={{ color: "#94A3B8", fontSize: 11, letterSpacing: "0.12em", margin: 0, fontWeight: 500 }}>
-                        GOVERNMENT OF INDIA — PRAMAAN NETWORK — UNIVERSITY NODE SETUP
-                    </p>
-                </div>
-
-                <div style={{ maxWidth: 960, margin: "0 auto", padding: "48px 32px" }}>
-                    {/* Page title */}
-                    <div style={{ marginBottom: 36 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6 }}>
-                            <div style={{
-                                width: 40, height: 40, backgroundColor: "#0F2A4A",
-                                borderRadius: 4, display: "flex", alignItems: "center", justifyContent: "center"
-                            }}>
-                                <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
-                                    <circle cx="14" cy="6" r="4" fill="#F59E0B" />
-                                    <rect x="2" y="22" width="24" height="3" rx="1.5" fill="#CBD5E1" />
-                                    <rect x="5" y="12" width="3" height="10" rx="1" fill="#CBD5E1" />
-                                    <rect x="12.5" y="10" width="3" height="12" rx="1" fill="#CBD5E1" />
-                                    <rect x="20" y="12" width="3" height="10" rx="1" fill="#CBD5E1" />
-                                </svg>
-                            </div>
-                            <div>
-                                <h1 style={{ fontSize: 20, fontWeight: 700, margin: 0, color: "#0F172A" }}>University Node Setup</h1>
-                                <p style={{ fontSize: 11, color: "#64748B", margin: 0 }}>Pramaan Network — Institution Registration</p>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
-
-                        {/* Step 1: Generate Keys */}
-                        <div style={{ backgroundColor: "#fff", border: "1px solid #E2E8F0", borderRadius: 8, overflow: "hidden" }}>
-                            <div style={{ height: 3, backgroundColor: "#0F2A4A" }} />
-                            <div style={{ padding: 28 }}>
-                                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                                    <span style={{
-                                        width: 24, height: 24, borderRadius: "50%",
-                                        backgroundColor: "#EFF6FF", border: "1px solid #BFDBFE",
-                                        display: "flex", alignItems: "center", justifyContent: "center",
-                                        fontSize: 11, fontWeight: 700, color: "#1D4ED8", flexShrink: 0
-                                    }}>1</span>
-                                    <p style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", margin: 0 }}>Generate Node Keys</p>
-                                </div>
-                                <p style={{ fontSize: 12, color: "#64748B", marginBottom: 20, marginTop: 6 }}>
-                                    Create a new cryptographic identity for your institution on the Pramaan network.
-                                </p>
-                                <button onClick={createValidator} style={{
-                                    width: "100%", padding: "10px 0", fontSize: 13, fontWeight: 600,
-                                    backgroundColor: "#0F2A4A", color: "#fff", border: "none",
-                                    borderRadius: 6, cursor: "pointer"
-                                }}>
-                                    Generate Keys
-                                </button>
-
-                                {created && (
-                                    <div style={{
-                                        marginTop: 16, padding: 14, backgroundColor: "#F0FDF4",
-                                        border: "1px solid #A7F3D0", borderRadius: 6
-                                    }}>
-                                        <p style={{ fontSize: 10, fontWeight: 700, color: "#065F46", margin: "0 0 6px", letterSpacing: "0.06em" }}>
-                                            NODE ADDRESS
-                                        </p>
-                                        <p style={{ fontSize: 11, fontFamily: "monospace", color: "#059669", wordBreak: "break-all", margin: 0 }}>
-                                            {created.address}
-                                        </p>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Step 2: Sign In */}
-                        <div style={{ backgroundColor: "#fff", border: "1px solid #E2E8F0", borderRadius: 8, overflow: "hidden" }}>
-                            <div style={{ height: 3, backgroundColor: "#1D4ED8" }} />
-                            <div style={{ padding: 28 }}>
-                                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                                    <span style={{
-                                        width: 24, height: 24, borderRadius: "50%",
-                                        backgroundColor: "#EFF6FF", border: "1px solid #BFDBFE",
-                                        display: "flex", alignItems: "center", justifyContent: "center",
-                                        fontSize: 11, fontWeight: 700, color: "#1D4ED8", flexShrink: 0
-                                    }}>2</span>
-                                    <p style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", margin: 0 }}>Sign In to Node</p>
-                                </div>
-                                <p style={{ fontSize: 12, color: "#64748B", marginBottom: 20, marginTop: 6 }}>
-                                    Connect to your existing node using your credentials.
-                                </p>
-                                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                                    <input
-                                        placeholder="Node name / moniker"
-                                        style={inputStyle}
-                                        onChange={e => setLogin({ ...login, name: e.target.value })}
-                                    />
-                                    <input
-                                        type="password"
-                                        placeholder="Passphrase"
-                                        style={inputStyle}
-                                        onChange={e => setLogin({ ...login, passphrase: e.target.value })}
-                                        onKeyDown={e => e.key === "Enter" && loginValidator()}
-                                    />
-                                    <button onClick={loginValidator} style={{
-                                        width: "100%", padding: "10px 0", fontSize: 13, fontWeight: 600,
-                                        backgroundColor: "#1D4ED8", color: "#fff", border: "none",
-                                        borderRadius: 6, cursor: "pointer"
-                                    }}>
-                                        Sign In
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <style>{`* { box-sizing: border-box; } input::placeholder { color: #94A3B8; } input:focus { outline: none; border-color: #0F2A4A !important; }`}</style>
-            </div>
-        );
-    }
-
-    // ── AUTHENTICATED VIEW ────────────────────────────────────────────────────
-    return (
-        <div style={{ minHeight: "100vh", backgroundColor: "#F8F9FA", fontFamily: "'Inter', sans-serif", color: "#0F172A" }}>
-
-            {/* Top bar */}
-            <div style={{ backgroundColor: "#0F2A4A", padding: "8px 0", textAlign: "center" }}>
-                <p style={{ color: "#94A3B8", fontSize: 11, letterSpacing: "0.12em", margin: 0, fontWeight: 500 }}>
-                    GOVERNMENT OF INDIA — PRAMAAN NETWORK — UNIVERSITY NODE CONSOLE
-                </p>
-            </div>
-
-            {/* Header */}
-            <header style={{
-                position: "sticky", top: 0, zIndex: 50,
-                backgroundColor: "#fff", borderBottom: "1px solid #E2E8F0",
-                boxShadow: "0 1px 3px rgba(0,0,0,0.05)"
-            }}>
-                <div style={{ maxWidth: 1280, margin: "0 auto", padding: "0 32px" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 0" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                            <div style={{
-                                width: 40, height: 40, backgroundColor: "#0F2A4A", borderRadius: 4,
-                                display: "flex", alignItems: "center", justifyContent: "center"
-                            }}>
-                                <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
-                                    <circle cx="14" cy="6" r="4" fill="#F59E0B" />
-                                    <rect x="2" y="22" width="24" height="3" rx="1.5" fill="#CBD5E1" />
-                                    <rect x="5" y="12" width="3" height="10" rx="1" fill="#CBD5E1" />
-                                    <rect x="12.5" y="10" width="3" height="12" rx="1" fill="#CBD5E1" />
-                                    <rect x="20" y="12" width="3" height="10" rx="1" fill="#CBD5E1" />
-                                </svg>
-                            </div>
-                            <div>
-                                <p style={{ fontSize: 16, fontWeight: 700, margin: 0, color: "#0F172A" }}>University Node Console</p>
-                                <p style={{ fontSize: 11, color: "#64748B", margin: 0 }}>Pramaan Network</p>
-                            </div>
-                        </div>
-
-                        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                            <div style={{
-                                display: "flex", alignItems: "center", gap: 8,
-                                backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0",
-                                borderRadius: 6, padding: "6px 12px"
-                            }}>
-                                <div style={{
-                                    width: 28, height: 28, borderRadius: "50%",
-                                    backgroundColor: "#0F2A4A",
-                                    display: "flex", alignItems: "center", justifyContent: "center",
-                                    fontSize: 11, fontWeight: 700, color: "#fff"
-                                }}>
-                                    {validator.name?.[0]?.toUpperCase() || "U"}
-                                </div>
-                                <span style={{ fontSize: 12, fontWeight: 600, color: "#0F172A", fontFamily: "monospace" }}>
-                                    {validator.name}
-                                </span>
-                            </div>
-                            <button onClick={() => { localStorage.removeItem("validator"); setValidator(null); }} style={{
-                                padding: "7px 14px", fontSize: 12, fontWeight: 600,
-                                border: "1px solid #E2E8F0", borderRadius: 6,
-                                backgroundColor: "transparent", color: "#64748B", cursor: "pointer"
-                            }}>
-                                Sign Out
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </header>
-
-            <main style={{ maxWidth: 1280, margin: "0 auto", padding: "28px 32px" }}>
-                <div style={{ display: "grid", gridTemplateColumns: "380px 1fr", gap: 24, alignItems: "start" }}>
-
-                    {/* LEFT: Governance Status Panel */}
-                    <div style={{ position: "sticky", top: 88 }}>
-                        <p style={{ ...sectionLabel, marginBottom: 12 }}>Governance Status</p>
-                        <div style={{
-                            backgroundColor: "#fff", border: "1px solid #E2E8F0",
-                            borderRadius: 8, overflow: "hidden"
-                        }}>
-                            <div style={{ height: 3, backgroundColor: isNodeActive ? "#059669" : hasApplied ? "#D97706" : "#0F2A4A" }} />
-                            <div style={{ padding: 24 }}>
-                                {!hasApplied ? (
-                                    // Submit Proposal Form
-                                    <>
-                                        <p style={{ fontSize: 13, color: "#64748B", marginBottom: 20, marginTop: 0 }}>
-                                            Submit your institution's details to apply for a validator node on the network.
-                                        </p>
-                                        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                                            <div>
-                                                <label style={labelStyle}>University Name</label>
-                                                <input placeholder="e.g. Delhi University" style={inputStyle}
-                                                    onChange={e => setMetadata({ ...metadata, moniker: e.target.value })} />
-                                            </div>
-                                            <div>
-                                                <label style={labelStyle}>Official Website</label>
-                                                <input placeholder="e.g. https://du.ac.in" style={inputStyle}
-                                                    onChange={e => setMetadata({ ...metadata, website: e.target.value })} />
-                                            </div>
-                                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                                                <div>
-                                                    <label style={labelStyle}>Accreditation ID</label>
-                                                    <input placeholder="e.g. NAAC-001" style={inputStyle}
-                                                        onChange={e => setMetadata({ ...metadata, accreditation_id: e.target.value })} />
-                                                </div>
-                                                <div>
-                                                    <label style={labelStyle}>City / State</label>
-                                                    <input placeholder="e.g. New Delhi" style={inputStyle}
-                                                        onChange={e => setMetadata({ ...metadata, location: e.target.value })} />
-                                                </div>
-                                            </div>
-                                            <button onClick={applyValidator} disabled={loading} style={{
-                                                marginTop: 4, width: "100%", padding: "11px 0",
-                                                fontSize: 13, fontWeight: 600,
-                                                backgroundColor: loading ? "#94A3B8" : "#0F2A4A",
-                                                color: "#fff", border: "none", borderRadius: 6,
-                                                cursor: loading ? "not-allowed" : "pointer"
-                                            }}>
-                                                Submit Application
-                                            </button>
-                                        </div>
-                                    </>
-                                ) : (
-                                    // Proposal Status
-                                    <>
-                                        {/* Status badge */}
-                                        <div style={{
-                                            display: "flex", justifyContent: "space-between", alignItems: "center",
-                                            padding: "14px 16px",
-                                            backgroundColor: isNodeActive ? "#ECFDF5" : "#FFFBEB",
-                                            border: `1px solid ${isNodeActive ? "#A7F3D0" : "#FDE68A"}`,
-                                            borderRadius: 6, marginBottom: 16
-                                        }}>
-                                            <div>
-                                                <p style={{ fontSize: 10, fontWeight: 700, color: "#94A3B8", margin: "0 0 3px", letterSpacing: "0.07em" }}>STATUS</p>
-                                                <p style={{
-                                                    fontSize: 14, fontWeight: 700, margin: 0,
-                                                    color: isNodeActive ? "#065F46" : "#92400E"
-                                                }}>
-                                                    {isNodeActive ? "Active" : myProposal.status}
-                                                </p>
-                                            </div>
-                                            <div style={{ textAlign: "right" }}>
-                                                <p style={{ fontSize: 10, fontWeight: 700, color: "#94A3B8", margin: "0 0 3px", letterSpacing: "0.07em" }}>APPROVALS</p>
-                                                <p style={{
-                                                    fontSize: 20, fontWeight: 700, margin: 0, fontFamily: "monospace",
-                                                    color: isApprovedByCouncil ? "#059669" : "#D97706"
-                                                }}>
-                                                    {myProposal.approvals?.length || 0}/3
-                                                </p>
-                                            </div>
-                                        </div>
-
-                                        {/* Proposal metadata */}
-                                        {myProposal.data && (() => {
-                                            try {
-                                                const d = JSON.parse(myProposal.data);
-                                                return (
-                                                    <div style={{
-                                                        backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0",
-                                                        borderRadius: 6, padding: 14, marginBottom: 16,
-                                                        display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10
-                                                    }}>
-                                                        {Object.entries(d).map(([k, v]: any) => (
-                                                            <div key={k}>
-                                                                <p style={{ fontSize: 10, color: "#94A3B8", fontWeight: 600, margin: "0 0 2px", letterSpacing: "0.06em" }}>
-                                                                    {k.replace(/_/g, " ").toUpperCase()}
-                                                                </p>
-                                                                <p style={{ fontSize: 12, fontWeight: 600, color: "#0F172A", margin: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v}</p>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                );
-                                            } catch { return null; }
-                                        })()}
-
-                                        {/* Approval signatures */}
-                                        {(myProposal.approvals?.length || 0) > 0 && (
-                                            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 16 }}>
-                                                {myProposal.approvals.map((addr: string, idx: number) => (
-                                                    <div key={idx} style={{
-                                                        display: "flex", alignItems: "center", gap: 8,
-                                                        padding: "8px 12px",
-                                                        backgroundColor: "#F0FDF4", border: "1px solid #A7F3D0",
-                                                        borderRadius: 5
-                                                    }}>
-                                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2.5"><polyline points="20 6 9 17 4 12" /></svg>
-                                                        <span style={{ fontSize: 10, fontFamily: "monospace", color: "#065F46", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{addr}</span>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
-
-                                        {/* Activate button */}
-                                        {isApprovedByCouncil && !isNodeActive && (
-                                            <button onClick={() => activateValidator(myProposal.id)} style={{
-                                                width: "100%", padding: "11px 0", fontSize: 13, fontWeight: 600,
-                                                backgroundColor: "#059669", color: "#fff", border: "none",
-                                                borderRadius: 6, cursor: "pointer"
-                                            }}>
-                                                Activate Node
-                                            </button>
-                                        )}
-                                    </>
-                                )}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* RIGHT: Department Management */}
-                    <div>
-                        {isNodeActive ? (
-                            <div>
-                                {/* Add Department Form */}
-                                <p style={{ ...sectionLabel, marginBottom: 12 }}>Register Department</p>
-                                <div style={{
-                                    backgroundColor: "#fff", border: "1px solid #E2E8F0",
-                                    borderRadius: 8, overflow: "hidden", marginBottom: 24
-                                }}>
-                                    <div style={{ height: 3, backgroundColor: "#0F2A4A" }} />
-                                    <div style={{ padding: 24 }}>
-                                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
-                                            <div style={{ gridColumn: "1 / -1" }}>
-                                                <label style={labelStyle}>Department Name</label>
-                                                <input
-                                                    placeholder="e.g. Faculty of Computer Applications"
-                                                    value={issuerName}
-                                                    style={inputStyle}
-                                                    onChange={e => setIssuerName(e.target.value)}
-                                                />
-                                            </div>
-                                            <div>
-                                                <label style={labelStyle}>Head of Department</label>
-                                                <input
-                                                    placeholder="Full name"
-                                                    style={inputStyle}
-                                                    onChange={e => setMetadata({ ...metadata, location: e.target.value })}
-                                                />
-                                            </div>
-                                            <div>
-                                                <label style={labelStyle}>Official Email</label>
-                                                <input
-                                                    placeholder="dept@university.edu"
-                                                    style={inputStyle}
-                                                    onChange={e => setMetadata({ ...metadata, website: e.target.value })}
-                                                />
-                                            </div>
-                                            <div style={{ gridColumn: "1 / -1" }}>
-                                                <label style={labelStyle}>Department Wallet Address</label>
-                                                <input
-                                                    placeholder="pramaan1..."
-                                                    value={issuerAddress}
-                                                    style={{ ...inputStyle, fontFamily: "monospace", color: "#1D4ED8" }}
-                                                    onChange={e => setIssuerAddress(e.target.value)}
-                                                />
-                                            </div>
-                                        </div>
-                                        <button onClick={addIssuer} disabled={loading} style={{
-                                            marginTop: 16, width: "100%", padding: "11px 0",
-                                            fontSize: 13, fontWeight: 600,
-                                            backgroundColor: loading ? "#94A3B8" : "#0F2A4A",
-                                            color: "#fff", border: "none", borderRadius: 6,
-                                            cursor: loading ? "not-allowed" : "pointer"
-                                        }}>
-                                            {loading ? "Registering..." : "Register Department"}
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Departments List */}
-                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                                    <p style={{ ...sectionLabel, margin: 0 }}>Registered Departments</p>
-                                    <span style={{
-                                        fontSize: 12, color: "#64748B",
-                                        backgroundColor: "#F1F5F9", border: "1px solid #E2E8F0",
-                                        borderRadius: 20, padding: "3px 10px", fontWeight: 500
-                                    }}>
-                                        {issuers.length} department{issuers.length !== 1 ? "s" : ""}
-                                    </span>
-                                </div>
-
-                                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                                    {issuers.map((iss, idx) => (
-                                        <div key={idx} style={{
-                                            backgroundColor: "#fff",
-                                            border: "1px solid #E2E8F0",
-                                            borderRadius: 8, overflow: "hidden"
-                                        }}>
-                                            {/* Status bar */}
-                                            <div style={{
-                                                display: "flex", justifyContent: "space-between", alignItems: "center",
-                                                padding: "8px 16px",
-                                                backgroundColor: "#F8FAFC", borderBottom: "1px solid #F1F5F9"
-                                            }}>
-                                                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                                                    <span style={{
-                                                        fontSize: 10, fontWeight: 700,
-                                                        color: "#0F2A4A", backgroundColor: "#EFF6FF",
-                                                        padding: "2px 7px", borderRadius: 3, letterSpacing: "0.04em"
-                                                    }}>
-                                                        {iss.domain || activeDomain}
-                                                    </span>
-                                                    <span style={{ fontSize: 11, color: "#94A3B8" }}>Department #{idx + 1}</span>
-                                                </div>
-                                                <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                                                    <span style={{
-                                                        width: 6, height: 6, borderRadius: "50%",
-                                                        backgroundColor: iss.active !== false ? "#059669" : "#EF4444",
-                                                        display: "inline-block"
-                                                    }} />
-                                                    <span style={{
-                                                        fontSize: 11, fontWeight: 600,
-                                                        color: iss.active !== false ? "#065F46" : "#991B1B"
-                                                    }}>
-                                                        {iss.active !== false ? "Active" : "Revoked"}
-                                                    </span>
-                                                </div>
-                                            </div>
-
-                                            <div style={{ padding: 18, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "center" }}>
-                                                <div>
-                                                    <p style={{ fontSize: 15, fontWeight: 700, margin: "0 0 6px", color: "#0F172A" }}>
-                                                        {iss.moniker || "Department"}
-                                                    </p>
-                                                    <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
-                                                        <DeptMeta label="Head of Dept" value={iss.coordinator || "—"} />
-                                                        <DeptMeta label="Email" value={iss.email || "—"} mono />
-                                                    </div>
-                                                    <p style={{
-                                                        fontSize: 10, fontFamily: "monospace", color: "#94A3B8",
-                                                        margin: "8px 0 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"
-                                                    }}>
-                                                        {iss.address}
-                                                    </p>
-                                                </div>
-
-                                                {/* Actions */}
-                                                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                                                    <button
-                                                        onClick={() => setSelectedIssuer(iss)}
-                                                        style={{
-                                                            padding: "7px 14px", fontSize: 11, fontWeight: 600,
-                                                            color: "#1D4ED8", backgroundColor: "#EFF6FF",
-                                                            border: "1px solid #BFDBFE", borderRadius: 5,
-                                                            cursor: "pointer", whiteSpace: "nowrap"
-                                                        }}>
-                                                        View Records
-                                                    </button>
-                                                    <button style={{
-                                                        padding: "7px 14px", fontSize: 11, fontWeight: 600,
-                                                        color: "#fff", backgroundColor: "#DC2626",
-                                                        border: "none", borderRadius: 5,
-                                                        cursor: "pointer"
-                                                    }}>
-                                                        Revoke
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    ))}
-
-                                    {issuers.length === 0 && (
-                                        <div style={{
-                                            backgroundColor: "#fff", border: "1px dashed #CBD5E1",
-                                            borderRadius: 8, padding: "48px 32px", textAlign: "center"
-                                        }}>
-                                            <p style={{ fontSize: 13, color: "#94A3B8", margin: "0 0 4px", fontWeight: 500 }}>No departments registered yet</p>
-                                            <p style={{ fontSize: 12, color: "#CBD5E1", margin: 0 }}>Use the form above to register your first department.</p>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        ) : (
-                            /* Locked state */
-                            <div style={{
-                                backgroundColor: "#fff", border: "1px dashed #CBD5E1",
-                                borderRadius: 8, padding: "80px 32px", textAlign: "center"
-                            }}>
-                                <div style={{
-                                    width: 56, height: 56, borderRadius: "50%",
-                                    backgroundColor: "#F1F5F9", display: "flex", alignItems: "center",
-                                    justifyContent: "center", margin: "0 auto 16px"
-                                }}>
-                                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#CBD5E1" strokeWidth="1.5">
-                                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                                        <path d="M7 11V7a5 5 0 0110 0v4" />
-                                    </svg>
-                                </div>
-                                <p style={{ fontSize: 15, fontWeight: 700, color: "#94A3B8", margin: "0 0 8px" }}>
-                                    Department management is locked
-                                </p>
-                                <p style={{ fontSize: 12, color: "#CBD5E1", margin: 0, maxWidth: 320, marginLeft: "auto", marginRight: "auto" }}>
-                                    Your node must receive 3 governance approvals and be activated before you can register departments.
-                                </p>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </main>
-
-            {/* Records Modal */}
-            {selectedIssuer && (
-                <div style={{
-                    position: "fixed", inset: 0, zIndex: 100,
-                    backgroundColor: "rgba(15, 42, 74, 0.7)",
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    padding: 24
-                }}>
-                    <div style={{
-                        backgroundColor: "#fff", borderRadius: 8,
-                        width: "100%", maxWidth: 720,
-                        maxHeight: "85vh", display: "flex", flexDirection: "column",
-                        overflow: "hidden", border: "1px solid #E2E8F0"
-                    }}>
-                        {/* Modal header */}
-                        <div style={{
-                            display: "flex", justifyContent: "space-between", alignItems: "center",
-                            padding: "18px 24px", borderBottom: "1px solid #E2E8F0",
-                            backgroundColor: "#F8FAFC"
-                        }}>
-                            <div>
-                                <p style={{ fontSize: 15, fontWeight: 700, margin: 0, color: "#0F172A" }}>
-                                    {selectedIssuer.moniker || "Department"} — Issued Records
-                                </p>
-                                <p style={{ fontSize: 10, fontFamily: "monospace", color: "#94A3B8", margin: "3px 0 0" }}>
-                                    {selectedIssuer.address}
-                                </p>
-                            </div>
-                            <button onClick={() => setSelectedIssuer(null)} style={{
-                                padding: "7px 14px", fontSize: 12, fontWeight: 600,
-                                border: "1px solid #E2E8F0", borderRadius: 5,
-                                backgroundColor: "#fff", color: "#64748B", cursor: "pointer"
-                            }}>
-                                Close
-                            </button>
-                        </div>
-
-                        {/* Modal body */}
-                        <div style={{ padding: 20, overflowY: "auto", flex: 1 }}>
-                            {issuerDocs.length === 0 ? (
-                                <div style={{ padding: "40px 0", textAlign: "center" }}>
-                                    <p style={{ fontSize: 13, color: "#94A3B8", margin: 0 }}>No records found for this department.</p>
-                                </div>
-                            ) : (
-                                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                                    {issuerDocs.map((doc, i) => (
-                                        <div key={i} style={{
-                                            display: "flex", justifyContent: "space-between", alignItems: "center",
-                                            padding: "12px 16px",
-                                            backgroundColor: "#F8FAFC", border: "1px solid #E2E8F0",
-                                            borderRadius: 6, borderLeft: "3px solid #0F2A4A"
-                                        }}>
-                                            <div>
-                                                <p style={{ fontSize: 11, fontWeight: 700, color: "#94A3B8", margin: "0 0 2px", letterSpacing: "0.06em" }}>DOCUMENT ID</p>
-                                                <p style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 600, color: "#0F172A", margin: 0 }}>{doc.id}</p>
-                                            </div>
-                                            <span style={{
-                                                fontSize: 10, fontWeight: 700,
-                                                color: "#065F46", backgroundColor: "#D1FAE5",
-                                                padding: "3px 8px", borderRadius: 4, letterSpacing: "0.04em"
-                                            }}>
-                                                {doc.status || "Verified"}
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            <style>{`* { box-sizing: border-box; } input::placeholder { color: #94A3B8; } input:focus { outline: none; border-color: #0F2A4A !important; }`}</style>
-        </div>
-    );
+interface Proposal {
+  id?: string; applicant?: string; status?: string; domain?: string; data?: string; approvals?: string[];
+}
+interface Department {
+  address: string; moniker?: string; coordinator?: string; email?: string; domain?: string; active?: boolean;
 }
 
-// ── Shared style tokens ────────────────────────────────────────────────────
-const labelStyle: React.CSSProperties = {
-    display: "block",
-    fontSize: 11,
-    fontWeight: 600,
-    color: "#64748B",
-    marginBottom: 5,
-    letterSpacing: "0.04em"
-};
+export default function UniversityNode() {
+  const { session, ready, onAuthenticated, signOut } = useAuthSession("university_session");
 
-const inputStyle: React.CSSProperties = {
-    width: "100%",
-    padding: "9px 12px",
-    fontSize: 13,
-    border: "1px solid #E2E8F0",
-    borderRadius: 6,
-    backgroundColor: "#FAFAFA",
-    color: "#0F172A",
-    transition: "border-color 0.15s",
-    boxSizing: "border-box" as const
-};
+  if (!ready) return <div style={{ minHeight: "100vh", background: "#F6F8FB" }} aria-busy="true" />;
+  if (!session) return <AuthShell config={UNIVERSITY_AUTH} onAuthenticated={onAuthenticated} />;
+  return <Dashboard session={session} onSignOut={signOut} />;
+}
 
-const sectionLabel: React.CSSProperties = {
-    fontSize: 11,
-    fontWeight: 700,
-    color: "#94A3B8",
-    letterSpacing: "0.1em",
-    margin: 0,
-    textTransform: "uppercase" as const
-};
+/* ============================== DASHBOARD ============================== */
+const UNIVERSITY_EDITABLE = UNIVERSITY_AUTH.fields.filter((f) => f.type !== "select");
 
-function DeptMeta({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
-    return (
-        <div>
-            <p style={{ fontSize: 10, color: "#94A3B8", fontWeight: 600, margin: "0 0 1px", letterSpacing: "0.06em" }}>
-                {label.toUpperCase()}
-            </p>
-            <p style={{ fontSize: 12, fontWeight: 600, color: "#0F172A", margin: 0, fontFamily: mono ? "monospace" : "inherit" }}>
-                {value}
-            </p>
+function Dashboard({ session, onSignOut }: { session: AuthSession; onSignOut: () => void }) {
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [validators, setValidators] = useState<{ address: string; isLive: boolean }[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [selected, setSelected] = useState<Department | null>(null);
+  const [showProfile, setShowProfile] = useState(false);
+
+  const orgName = session.profile.organizationName || session.username;
+
+  const myProposal = useMemo(
+    () => proposals.find((p) => p.applicant === session.accountRef),
+    [proposals, session.accountRef]
+  );
+  const hasApplied = !!myProposal;
+  const approvals = myProposal?.approvals?.length || 0;
+  const isApproved = approvals >= TOTAL_REQUIRED_SIGNATURES;
+  const isLive =
+    validators.find((v) => v.address === session.accountRef)?.isLive === true &&
+    myProposal?.status === "ACTIVATED";
+  const activeDomain = myProposal?.domain || "education";
+
+  const fetchData = useCallback(async () => {
+    try {
+      const [vRes, pRes] = await Promise.all([fetch(`${API_URL}/validators`), fetch(`${API_URL}/proposals`)]);
+      setValidators((await vRes.json()).validators || []);
+      setProposals((await pRes.json()).proposals || []);
+    } catch {
+      /* transient */
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+    const t = setInterval(fetchData, 4000);
+    return () => clearInterval(t);
+  }, [fetchData]);
+
+  const refreshDepartments = useCallback(() => {
+    if (!isLive) return;
+    fetch(`${API_URL}/issuers/${session.accountRef}`)
+      .then((r) => r.json())
+      .then((d) => setDepartments(d.issuers || []))
+      .catch(() => {});
+  }, [isLive, session.accountRef]);
+
+  useEffect(() => { refreshDepartments(); }, [refreshDepartments]);
+
+  return (
+    <div className="un-root">
+      <AuthStyles />
+      <DashStyles />
+      <header className="un-header">
+        <div className="un-header__in">
+          <div className="un-header__brand">
+            <div className="un-header__mark"><Logo size={20} /></div>
+            <div>
+              <p className="un-header__title">University Node</p>
+              <p className="un-header__sub">PRAMAAN Network</p>
+            </div>
+          </div>
+          <div className="un-header__right">
+            <StatusBadge tone={isLive ? "ok" : hasApplied ? "warn" : "neutral"}>
+              {isLive ? "Active" : hasApplied ? "In review" : "Setup"}
+            </StatusBadge>
+            <div className="un-header__org">
+              <span className="un-avatar">{orgName?.[0]?.toUpperCase() || "U"}</span>
+              <div className="un-header__orgmeta">
+                <span className="un-header__orgname">{orgName}</span>
+                <span className="un-header__orgadmin">{session.profile.administratorName || ""}</span>
+              </div>
+            </div>
+            <ProfileButton onClick={() => setShowProfile(true)} />
+            <button className="un-btn un-btn--ghost un-btn--sm" onClick={onSignOut}>Sign out</button>
+          </div>
         </div>
-    );
+      </header>
+
+      {showProfile && (
+        <ProfileDialog session={session} editableFields={UNIVERSITY_EDITABLE}
+          onClose={() => setShowProfile(false)} onExpired={onSignOut} />
+      )}
+
+      <main className="un-dash__main">
+        <div className="un-dash__grid">
+          <div className="un-dash__left">
+            <SectionLabel>Institution status</SectionLabel>
+            <div className="un-card">
+              <div className="un-card__accent" style={{ background: isLive ? "var(--ok)" : hasApplied ? "var(--warn)" : "var(--navy)" }} />
+              <div className="un-card__body">
+                {!hasApplied ? (
+                  <ApplyForm session={session} onChanged={fetchData} />
+                ) : (
+                  <StatusView session={session} myProposal={myProposal!} approvals={approvals}
+                    isApproved={isApproved} isLive={isLive} onChanged={fetchData} />
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="un-dash__right">
+            {isLive ? (
+              <DepartmentsSection session={session} departments={departments} activeDomain={activeDomain}
+                onRegistered={refreshDepartments} onView={setSelected} />
+            ) : (
+              <LockedState />
+            )}
+          </div>
+        </div>
+      </main>
+
+      {selected && <RecordsModal department={selected} onClose={() => setSelected(null)} />}
+    </div>
+  );
+}
+
+function ApplyForm({ session, onChanged }: { session: AuthSession; onChanged: () => void }) {
+  const [m, setM] = useState({ moniker: "", website: "", accreditation_id: "", location: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const valid = m.moniker.trim() && /^https?:\/\/.+/.test(m.website.trim());
+
+  const submit = async () => {
+    if (!valid || busy) return;
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch(`${API_URL}/university/apply`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: session.token, domain: "education", data: JSON.stringify(m) }),
+      });
+      const data = await res.json();
+      if (data.success) onChanged(); else setError(data.error || "Submission failed. Please try again.");
+    } catch { setError("We couldn't reach the network. Please try again."); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <p className="un-card__lede">Submit your institution's details to request activation on the network. A network council reviews every application.</p>
+      {error && <Alert tone="error">{error}</Alert>}
+      <div className="un-stack">
+        <Field label="Institution name" htmlFor="a-name">
+          <input id="a-name" className="un-input" placeholder="e.g. Delhi University" value={m.moniker} onChange={(e) => setM({ ...m, moniker: e.target.value })} />
+        </Field>
+        <Field label="Official website" htmlFor="a-web" error={m.website && !/^https?:\/\/.+/.test(m.website) ? "Include https://" : undefined}>
+          <input id="a-web" className="un-input" placeholder="https://university.edu" value={m.website} onChange={(e) => setM({ ...m, website: e.target.value })} />
+        </Field>
+        <div className="un-grid2">
+          <Field label="Accreditation ID" htmlFor="a-acc">
+            <input id="a-acc" className="un-input" placeholder="NAAC-001" value={m.accreditation_id} onChange={(e) => setM({ ...m, accreditation_id: e.target.value })} />
+          </Field>
+          <Field label="City / State" htmlFor="a-loc">
+            <input id="a-loc" className="un-input" placeholder="New Delhi" value={m.location} onChange={(e) => setM({ ...m, location: e.target.value })} />
+          </Field>
+        </div>
+        <Button type="button" onClick={submit} loading={busy} disabled={!valid || busy} full>
+          {busy ? "Submitting…" : "Submit application"}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function StatusView({
+  myProposal, approvals, isApproved, isLive, session, onChanged,
+}: {
+  myProposal: Proposal; approvals: number; isApproved: boolean; isLive: boolean; session: AuthSession; onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pct = Math.min(100, (approvals / TOTAL_REQUIRED_SIGNATURES) * 100);
+  let meta: Record<string, string> = {};
+  try { meta = myProposal.data ? JSON.parse(myProposal.data) : {}; } catch { meta = {}; }
+
+  const activate = async () => {
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch(`${API_URL}/university/activate`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: session.token, proposalId: myProposal.id }),
+      });
+      const data = await res.json();
+      if (data.success) onChanged(); else setError(data.error || "Activation failed. Please try again.");
+    } catch { setError("We couldn't reach the network. Please try again."); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <div className={`un-status un-status--${isLive ? "ok" : "warn"}`}>
+        <div><p className="un-status__k">Status</p><p className="un-status__v">{isLive ? "Active" : "Under review"}</p></div>
+        <div style={{ textAlign: "right" }}>
+          <p className="un-status__k">Approvals</p>
+          <p className="un-status__count">{approvals}<span>/{TOTAL_REQUIRED_SIGNATURES}</span></p>
+        </div>
+      </div>
+      <div className="un-progress" role="progressbar" aria-valuenow={approvals} aria-valuemin={0} aria-valuemax={TOTAL_REQUIRED_SIGNATURES}>
+        <div className="un-progress__bar" style={{ width: `${pct}%`, background: isApproved ? "var(--ok)" : "var(--warn)" }} />
+      </div>
+      <p className="un-progress__note">
+        {isLive ? "Your institution is active and can register departments."
+          : isApproved ? "Approved by the council — activate your institution to begin."
+          : `Awaiting council review — ${TOTAL_REQUIRED_SIGNATURES - approvals} more approval${TOTAL_REQUIRED_SIGNATURES - approvals === 1 ? "" : "s"} needed.`}
+      </p>
+      {Object.keys(meta).length > 0 && (
+        <div className="un-meta">
+          {Object.entries(meta).map(([k, v]) => (
+            <div key={k}><p className="un-meta__k">{k.replace(/_/g, " ")}</p><p className="un-meta__v" title={String(v)}>{String(v)}</p></div>
+          ))}
+        </div>
+      )}
+      {error && <Alert tone="error">{error}</Alert>}
+      {isApproved && !isLive && (
+        <Button type="button" onClick={activate} loading={busy} disabled={busy} full variant="success">
+          {busy ? "Activating…" : "Activate institution"}
+        </Button>
+      )}
+    </>
+  );
+}
+
+function DepartmentsSection({
+  session, departments, activeDomain, onRegistered, onView,
+}: {
+  session: AuthSession; departments: Department[]; activeDomain: string; onRegistered: () => void; onView: (d: Department) => void;
+}) {
+  const [name, setName] = useState("");
+  const [head, setHead] = useState("");
+  const [email, setEmail] = useState("");
+  const [ref, setRef] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState(false);
+  const valid = name.trim() && ref.trim();
+
+  const register = async () => {
+    if (!valid || busy) return;
+    setBusy(true); setError(null); setOk(false);
+    try {
+      const res = await fetch(`${API_URL}/university/add-issuer`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: session.token, issuerAddress: ref.trim(), domain: activeDomain,
+          metadata: JSON.stringify({ moniker: name.trim(), coordinator: head.trim(), email: email.trim() }),
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setOk(true); setName(""); setHead(""); setEmail(""); setRef(""); onRegistered();
+        setTimeout(() => setOk(false), 3000);
+      } else setError(data.error || "Registration failed. Please try again.");
+    } catch { setError("We couldn't reach the network. Please try again."); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <>
+      <SectionLabel>Register department</SectionLabel>
+      <div className="un-card" style={{ marginBottom: 24 }}>
+        <div className="un-card__accent" style={{ background: "var(--navy)" }} />
+        <div className="un-card__body">
+          {error && <Alert tone="error">{error}</Alert>}
+          {ok && <Alert tone="ok">Department registered successfully.</Alert>}
+          <div className="un-grid2">
+            <div className="un-col-span">
+              <Field label="Department name" htmlFor="d-name">
+                <input id="d-name" className="un-input" placeholder="e.g. Faculty of Computer Applications" value={name} onChange={(e) => setName(e.target.value)} />
+              </Field>
+            </div>
+            <Field label="Head of department" htmlFor="d-head">
+              <input id="d-head" className="un-input" placeholder="Full name" value={head} onChange={(e) => setHead(e.target.value)} />
+            </Field>
+            <Field label="Official email" htmlFor="d-email">
+              <input id="d-email" className="un-input" type="email" placeholder="dept@university.edu" value={email} onChange={(e) => setEmail(e.target.value)} />
+            </Field>
+            <div className="un-col-span">
+              <Field label="Department registration code" htmlFor="d-ref" hint="Provided to the department when they set up their issuing account.">
+                <input id="d-ref" className="un-input un-input--mono" placeholder="Paste the department's code" value={ref} onChange={(e) => setRef(e.target.value)} />
+              </Field>
+            </div>
+          </div>
+          <Button type="button" onClick={register} loading={busy} disabled={!valid || busy} full>
+            {busy ? "Registering…" : "Register department"}
+          </Button>
+        </div>
+      </div>
+
+      <div className="un-row un-row--between" style={{ marginBottom: 12 }}>
+        <SectionLabel noMargin>Registered departments</SectionLabel>
+        <span className="un-pill">{departments.length} department{departments.length !== 1 ? "s" : ""}</span>
+      </div>
+
+      {departments.length === 0 ? (
+        <EmptyState title="No departments yet" text="Register your first department using the form above to start issuing credentials." />
+      ) : (
+        <div className="un-stack" style={{ gap: 12 }}>
+          {departments.map((d, i) => (
+            <div className="un-dept" key={i}>
+              <div className="un-dept__top">
+                <div className="un-row" style={{ gap: 8 }}>
+                  <span className="un-tag">{d.domain || activeDomain}</span>
+                  <span className="un-dept__idx">Department #{i + 1}</span>
+                </div>
+                <span className={`un-dot un-dot--${d.active !== false ? "ok" : "off"}`}>{d.active !== false ? "Active" : "Revoked"}</span>
+              </div>
+              <div className="un-dept__body">
+                <div>
+                  <p className="un-dept__name">{d.moniker || "Department"}</p>
+                  <div className="un-row" style={{ gap: 24, flexWrap: "wrap" }}>
+                    <Meta k="Head of dept" v={d.coordinator || "—"} />
+                    <Meta k="Email" v={d.email || "—"} />
+                  </div>
+                </div>
+                <div className="un-dept__actions">
+                  <button className="un-btn un-btn--soft un-btn--sm" onClick={() => onView(d)}>View records</button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function RecordsModal({ department, onClose }: { department: Department; onClose: () => void }) {
+  const [docs, setDocs] = useState<any[] | null>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    fetch(`${API_URL}/documents?issuer=${department.address}`)
+      .then((r) => r.json()).then((d) => setDocs(d.documents || [])).catch(() => setDocs([]));
+  }, [department.address]);
+
+  useEffect(() => {
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="un-modal" role="dialog" aria-modal="true" aria-label="Issued records" onClick={onClose}>
+      <div className="un-modal__panel un-slide" onClick={(e) => e.stopPropagation()}>
+        <div className="un-modal__head">
+          <div>
+            <p className="un-modal__title">{department.moniker || "Department"}</p>
+            <p className="un-modal__sub">Issued records</p>
+          </div>
+          <button ref={closeRef} className="un-btn un-btn--ghost un-btn--sm" onClick={onClose}>Close</button>
+        </div>
+        <div className="un-modal__body">
+          {docs === null ? (
+            <div className="un-skeletons">{[0, 1, 2].map((i) => <div className="un-skel" key={i} />)}</div>
+          ) : docs.length === 0 ? (
+            <EmptyState title="No records" text="This department hasn't issued any credentials yet." compact />
+          ) : (
+            <div className="un-stack" style={{ gap: 8 }}>
+              {docs.map((doc, i) => (
+                <div className="un-record" key={i}>
+                  <div><p className="un-record__k">Record ID</p><p className="un-record__v">{doc.id}</p></div>
+                  <span className="un-badge un-badge--ok">{doc.status || "Verified"}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---- Dashboard-only primitives ---- */
+function StatusBadge({ tone, children }: { tone: "ok" | "warn" | "neutral"; children: React.ReactNode }) {
+  return <span className={`un-sbadge un-sbadge--${tone}`}>{children}</span>;
+}
+function Meta({ k, v }: { k: string; v: string }) {
+  return <div><p className="un-metasm__k">{k}</p><p className="un-metasm__v">{v}</p></div>;
+}
+function EmptyState({ title, text, compact }: { title: string; text: string; compact?: boolean }) {
+  return (
+    <div className={`un-empty ${compact ? "un-empty--compact" : ""}`}>
+      <div className="un-empty__icon">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M8 4v5" /></svg>
+      </div>
+      <p className="un-empty__title">{title}</p>
+      <p className="un-empty__text">{text}</p>
+    </div>
+  );
+}
+function LockedState() {
+  return (
+    <div className="un-locked">
+      <div className="un-locked__icon">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0110 0v4" /></svg>
+      </div>
+      <p className="un-locked__title">Department management is locked</p>
+      <p className="un-locked__text">Your institution needs {TOTAL_REQUIRED_SIGNATURES} council approvals and activation before you can register departments.</p>
+    </div>
+  );
+}
+
+/* ---- Dashboard-only styles (shared tokens/primitives come from AuthStyles) ---- */
+function DashStyles() {
+  return (
+    <style>{`
+.un-input--mono { font-family:ui-monospace,'SFMono-Regular',Menlo,monospace; font-size:13px; }
+.un-header { position:sticky; top:0; z-index:50; background:rgba(255,255,255,.9); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+.un-header__in { max-width:1280px; margin:0 auto; padding:14px 32px; display:flex; align-items:center; justify-content:space-between; }
+.un-header__brand { display:flex; align-items:center; gap:12px; }
+.un-header__mark { width:38px; height:38px; border-radius:9px; background:var(--navy); display:flex; align-items:center; justify-content:center; }
+.un-header__title { font-size:15px; font-weight:700; margin:0; }
+.un-header__sub { font-size:11px; color:var(--muted); margin:0; }
+.un-header__right { display:flex; align-items:center; gap:14px; }
+.un-header__org { display:flex; align-items:center; gap:10px; padding:5px 10px 5px 5px; border-radius:30px; }
+.un-avatar { width:32px; height:32px; border-radius:50%; background:linear-gradient(135deg,var(--navy),var(--blue)); color:#fff; font-weight:700; font-size:13px; display:flex; align-items:center; justify-content:center; }
+.un-header__orgmeta { display:flex; flex-direction:column; line-height:1.25; }
+.un-header__orgname { font-size:13px; font-weight:700; }
+.un-header__orgadmin { font-size:11px; color:var(--muted); }
+.un-sbadge { font-size:11px; font-weight:700; padding:4px 11px; border-radius:20px; }
+.un-sbadge--ok { background:#ECFDF5; color:#065F46; border:1px solid #A7F3D0; }
+.un-sbadge--warn { background:#FFFBEB; color:#92400E; border:1px solid #FDE68A; }
+.un-sbadge--neutral { background:var(--line-2); color:var(--muted); border:1px solid var(--line); }
+.un-dash__main { max-width:1280px; margin:0 auto; padding:28px 32px; }
+.un-dash__grid { display:grid; grid-template-columns:390px 1fr; gap:24px; align-items:start; }
+.un-dash__left { position:sticky; top:96px; }
+.un-card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; box-shadow:var(--shadow-sm); }
+.un-card__accent { height:3px; }
+.un-card__body { padding:24px; display:flex; flex-direction:column; gap:16px; }
+.un-card__lede { font-size:13.5px; color:var(--muted); margin:0; }
+.un-status { display:flex; justify-content:space-between; align-items:center; padding:14px 16px; border-radius:10px; }
+.un-status--ok { background:#ECFDF5; border:1px solid #A7F3D0; }
+.un-status--warn { background:#FFFBEB; border:1px solid #FDE68A; }
+.un-status__k { font-size:10px; font-weight:700; color:var(--faint); letter-spacing:.08em; text-transform:uppercase; margin:0 0 3px; }
+.un-status__v { font-size:15px; font-weight:700; margin:0; }
+.un-status__count { font-size:22px; font-weight:800; margin:0; font-variant-numeric:tabular-nums; }
+.un-status__count span { font-size:14px; color:var(--faint); font-weight:600; }
+.un-progress { height:7px; background:var(--line-2); border-radius:5px; overflow:hidden; }
+.un-progress__bar { height:100%; border-radius:5px; transition:width .5s ease; }
+.un-progress__note { font-size:12.5px; color:var(--muted); margin:0; }
+.un-meta { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:14px; background:var(--line-2); border-radius:10px; }
+.un-meta__k { font-size:10px; color:var(--faint); font-weight:700; letter-spacing:.06em; text-transform:uppercase; margin:0 0 2px; }
+.un-meta__v { font-size:13px; font-weight:600; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.un-pill { font-size:12px; color:var(--muted); background:var(--card); border:1px solid var(--line); border-radius:20px; padding:4px 12px; font-weight:600; }
+.un-dept { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; box-shadow:var(--shadow-sm); transition:box-shadow .18s, border-color .18s; }
+.un-dept:hover { box-shadow:var(--shadow); border-color:#CBD5E1; }
+.un-dept__top { display:flex; justify-content:space-between; align-items:center; padding:9px 16px; background:var(--line-2); border-bottom:1px solid var(--line); }
+.un-tag { font-size:10px; font-weight:700; color:var(--navy); background:#EFF6FF; padding:3px 8px; border-radius:5px; letter-spacing:.04em; text-transform:capitalize; }
+.un-dept__idx { font-size:11px; color:var(--faint); }
+.un-dot { font-size:11px; font-weight:600; display:inline-flex; align-items:center; gap:6px; }
+.un-dot:before { content:''; width:7px; height:7px; border-radius:50%; }
+.un-dot--ok { color:#065F46; } .un-dot--ok:before { background:var(--ok); }
+.un-dot--off { color:#991B1B; } .un-dot--off:before { background:#EF4444; }
+.un-dept__body { padding:18px; display:flex; justify-content:space-between; align-items:center; gap:16px; }
+.un-dept__name { font-size:15px; font-weight:700; margin:0 0 8px; }
+.un-metasm__k { font-size:10px; color:var(--faint); font-weight:700; letter-spacing:.05em; text-transform:uppercase; margin:0 0 2px; }
+.un-metasm__v { font-size:13px; font-weight:600; margin:0; }
+.un-dept__actions { flex-shrink:0; }
+.un-empty { background:var(--card); border:1.5px dashed var(--line); border-radius:var(--radius); padding:48px 32px; text-align:center; }
+.un-empty--compact { padding:32px 24px; border:none; }
+.un-empty__icon { width:48px; height:48px; border-radius:12px; background:var(--line-2); color:var(--faint); display:flex; align-items:center; justify-content:center; margin:0 auto 14px; }
+.un-empty__title { font-size:14px; font-weight:700; color:#475569; margin:0 0 4px; }
+.un-empty__text { font-size:12.5px; color:var(--faint); margin:0 auto; max-width:300px; }
+.un-locked { background:var(--card); border:1.5px dashed var(--line); border-radius:var(--radius); padding:72px 32px; text-align:center; }
+.un-locked__icon { width:56px; height:56px; border-radius:50%; background:var(--line-2); color:var(--faint); display:flex; align-items:center; justify-content:center; margin:0 auto 16px; }
+.un-locked__title { font-size:15px; font-weight:700; color:#475569; margin:0 0 8px; }
+.un-locked__text { font-size:13px; color:var(--faint); margin:0 auto; max-width:340px; }
+.un-modal { position:fixed; inset:0; z-index:100; background:rgba(15,42,74,.55); backdrop-filter:blur(3px); display:flex; align-items:center; justify-content:center; padding:24px; }
+.un-modal__panel { background:var(--card); border-radius:16px; width:100%; max-width:640px; max-height:85vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:var(--shadow-lg); }
+.un-modal__head { display:flex; justify-content:space-between; align-items:center; padding:18px 24px; border-bottom:1px solid var(--line); }
+.un-modal__title { font-size:16px; font-weight:700; margin:0; }
+.un-modal__sub { font-size:12px; color:var(--muted); margin:2px 0 0; }
+.un-modal__body { padding:20px 24px; overflow-y:auto; }
+.un-record { display:flex; justify-content:space-between; align-items:center; padding:13px 16px; background:var(--line-2); border:1px solid var(--line); border-radius:10px; border-left:3px solid var(--navy); }
+.un-record__k { font-size:10px; font-weight:700; color:var(--faint); letter-spacing:.06em; text-transform:uppercase; margin:0 0 2px; }
+.un-record__v { font-size:13px; font-family:ui-monospace,Menlo,monospace; font-weight:600; margin:0; }
+.un-badge { font-size:10px; font-weight:700; padding:3px 9px; border-radius:5px; }
+.un-badge--ok { color:#065F46; background:#D1FAE5; }
+.un-skeletons { display:flex; flex-direction:column; gap:10px; }
+.un-skel { height:52px; border-radius:10px; background:linear-gradient(90deg,var(--line-2) 25%,#E9EEF5 37%,var(--line-2) 63%); background-size:400% 100%; animation:unShimmer 1.3s ease infinite; }
+@keyframes unShimmer { 0% { background-position:100% 0; } 100% { background-position:0 0; } }
+@keyframes unSlide { from { opacity:0; transform:translateY(12px) scale(.98); } to { opacity:1; transform:none; } }
+.un-slide { animation:unSlide .28s cubic-bezier(.2,.8,.2,1); }
+@media (max-width:960px) { .un-dash__grid { grid-template-columns:1fr; } .un-dash__left { position:static; } }
+@media (max-width:560px) { .un-header__in, .un-dash__main { padding-left:16px; padding-right:16px; } .un-header__orgmeta { display:none; } .un-dept__body { flex-direction:column; align-items:stretch; } }
+    `}</style>
+  );
 }

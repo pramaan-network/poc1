@@ -1,4 +1,5 @@
 "use client";
+import { API_URL } from "@/src/lib/config";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -20,10 +21,10 @@ export default function RootPanel() {
   const fetchAll = async () => {
     try {
       const [a, v, i, p] = await Promise.all([
-        fetch("http://localhost:4000/authorities").then((r) => r.json()),
-        fetch("http://localhost:4000/validators").then((r) => r.json()),
-        fetch("http://localhost:4000/issuers").then((r) => r.json()),
-        fetch("http://localhost:4000/proposals").then((r) => r.json()),
+        fetch(`${API_URL}/authorities`).then((r) => r.json()),
+        fetch(`${API_URL}/validators`).then((r) => r.json()),
+        fetch(`${API_URL}/issuers`).then((r) => r.json()),
+        fetch(`${API_URL}/proposals`).then((r) => r.json()),
       ]);
 
       setData({

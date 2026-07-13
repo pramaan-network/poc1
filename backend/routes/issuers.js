@@ -1,14 +1,14 @@
 const express = require("express");
+const asyncHandler = require("../core/asyncHandler");
 const router = express.Router();
 
 const controller = require("../controllers/issuerController");
 
-router.get("/issuers", controller.getAll);
-router.get("/issuers/:validator", controller.getByValidator);
+router.get("/issuers", asyncHandler(controller.getAll));
+router.get("/issuers/:validator", asyncHandler(controller.getByValidator));
 
-router.post("/issuer/create", controller.create);
-router.post("/issuer/login", controller.login);
-router.post("/issuer/add", controller.add);
-router.get("/issuer/profile/:address", controller.getProfile);
+router.post("/issuer/create", asyncHandler(controller.create));
+router.post("/issuer/login", asyncHandler(controller.login));
+router.get("/issuer/profile/:address", asyncHandler(controller.getProfile));
 
 module.exports = router;

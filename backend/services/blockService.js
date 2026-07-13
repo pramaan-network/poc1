@@ -1,12 +1,11 @@
-const { execPromise } = require("../core/executor");
-const CONFIG = require("../config/blockchain");
+const { execPromise, cli } = require("../core/executor");
 
 // ⛓ GET BLOCKS
 exports.getBlocks = async (query) => {
   const limit = Number(query.limit || 10);
 
   const out = await execPromise(
-    `pramaand status --home ${CONFIG.HOME}`
+    cli(`status`)
   );
 
   const latest = JSON.parse(out)?.sync_info?.latest_block_height;
@@ -22,7 +21,7 @@ exports.getBlocks = async (query) => {
 // ⛓ LATEST BLOCK
 exports.getLatestBlock = async () => {
   const out = await execPromise(
-    `pramaand status --home ${CONFIG.HOME}`
+    cli(`status`)
   );
 
   const parsed = JSON.parse(out);
@@ -37,7 +36,7 @@ exports.getRecentBlocks = async (query) => {
   const limit = Number(query.limit || 10);
 
   const out = await execPromise(
-    `pramaand status --home ${CONFIG.HOME}`
+    cli(`status`)
   );
 
   const parsed = JSON.parse(out);
@@ -55,7 +54,7 @@ exports.getRecentBlocks = async (query) => {
 // ⛓ BLOCK BY HEIGHT
 exports.getBlockByHeight = async (height) => {
   const out = await execPromise(
-    `pramaand query block --type=height ${height} --home ${CONFIG.HOME} -o json`
+    cli(`query block --type=height ${height} -o json`)
   );
 
   return {
@@ -67,7 +66,7 @@ exports.getBlockByHeight = async (height) => {
 // ⛓ BLOCK TXS
 exports.getBlockTxs = async (height) => {
   const out = await execPromise(
-    `pramaand query txs --query "tx.height=${height}" --limit 100 --home ${CONFIG.HOME} -o json`
+    cli(`query txs --query "tx.height=${height}" --limit 100 -o json`)
   );
 
   const parsed = JSON.parse(out);

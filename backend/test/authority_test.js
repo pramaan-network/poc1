@@ -2,23 +2,13 @@ import fetch from "node-fetch";
 
 const BASE = "process.env.NEXT_PUBLIC_API";
 
-// AUTHORITY DATA
+// AUTHORITY DATA — the three hardcoded, PRAMAAN-operator-managed
+// authorities. There is no provisioning step: authority1/2/3 always exist
+// and are resolved server-side by label, never by walletId.
 const AUTHORITIES = [
-  {
-    name: "MOE",
-    keyName: "authority1",
-    address: "pramaan12hmg4am3n2z54x47dy30nafky4x0vkg64engx6"
-  },
-  {
-    name: "UGC",
-    keyName: "authority2",
-    address: "pramaan1u94h7aklyydzwndkq5fshal3wm7qqa8je9avex"
-  },
-  {
-    name: "NAAC",
-    keyName: "authority3",
-    address: "pramaan1sf5hjylufz3r4mkkxk0cgypnc6a82xu58f8g8q"
-  }
+  { name: "authority1", address: "pramaan1ul7jfgh3pluh9vdr3lqm2fpgxun6fxxa2gnnla" },
+  { name: "authority2", address: "pramaan1h5vtwk0qnamsl0jyymza5rngfe5zna82v4umqn" },
+  { name: "authority3", address: "pramaan1rttr7ujx6d3tknrm4kyga4urmevx6lar7ns44z" },
 ];
 
 // UTIL
@@ -121,7 +111,7 @@ try {
       "Content-Type": "application/json"
     },
     body: JSON.stringify({
-      name: auth.keyName,
+      authority: auth.name,
       proposalId: proposal.id
     })
   });

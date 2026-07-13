@@ -1,9 +1,10 @@
-const { registerDocument } = require("../services/documentService.js"); 
+const { registerDocument } = require("../services/documentService.js");
+const { createIssuer } = require("../services/issuerService.js");
 const fs = require("fs");
 const path = require("path");
 const { execSync } = require("child_process");
+const CONFIG = require("../config");
 
-const DB_PATH = "/home/dhaval/edu/.pramaand/data/application.db";
 const REPORT_PATH = path.join(__dirname, `stress_report_${Date.now()}.json`);
 
 const waitForBlock = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -11,7 +12,7 @@ const waitForBlock = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 function getDbSizeKB() {
   try {
     // Reaches into the container and gets the size in KB (-k flag)
-    const out = execSync("docker exec pramaan-root du -k /app/.pramaand/data/application.db", { stdio: 'pipe' }).toString();
+    const out = execSync(`docker exec ${CONFIG.NODE_CONTAINER} du -k /app/.pramaand/data/application.db`, { stdio: 'pipe' }).toString();
     
     // Parses the output (e.g., "46080    /app/.pramaand/data/application.db")
     const size = parseInt(out.split(/\s+/)[0]);
@@ -23,7 +24,7 @@ function getDbSizeKB() {
 
 function getBlockHeight() {
   try {
-    const out = execSync("curl -s localhost:26657/status", { stdio: 'pipe' }).toString();
+    const out = execSync(`curl -s ${CONFIG.NODE.replace(/^tcp:\/\//, "http://")}/status`, { stdio: 'pipe' }).toString();
     const json = JSON.parse(out);
     return parseInt(json.result.sync_info.latest_block_height);
   } catch (e) {
@@ -33,7 +34,7 @@ function getBlockHeight() {
 
 function getTxHash(docId) {
   try {
-    const out = execSync(`pramaand query txs --query "document.registered.doc_id='${docId}'" -o json`, { stdio: 'pipe' }).toString();
+    const out = execSync(`${CONFIG.BINARY} query txs --query "document.registered.doc_id='${docId}'" --home ${CONFIG.HOME} --node ${CONFIG.NODE} -o json`, { stdio: 'pipe' }).toString();
     const json = JSON.parse(out);
     if (json.txs && json.txs.length > 0) {
       return json.txs[0].txhash;
@@ -46,9 +47,16 @@ function getTxHash(docId) {
 
 async function runTrueStressTest() {
   console.log("🚀 Initiating JSON-Logging API Stress Test (100 Documents)...");
-  
-  const testIssuerAddress = "pramaan1f3j7dvmrewf5ezgm3s46rdk775f8jmgu2aa7sl"; 
-  const testIssuerName = "issuer_ca582f16"; 
+
+  // Provision a real issuer through the canonical wallet service — never
+  // hardcode a keyring/signer name for a test fixture.
+  const testIssuer = await createIssuer();
+  if (!testIssuer.success) {
+    console.error("❌ Could not provision a test issuer:", testIssuer.error);
+    process.exit(1);
+  }
+  const testIssuerAddress = testIssuer.address;
+  const testWalletId = testIssuer.walletId;
 
   let successCount = 0;
   let failCount = 0;
@@ -81,7 +89,7 @@ async function runTrueStressTest() {
       metadata: { course: "B.Tech", institute: "MetaRealm", year: "2026", grade: "O" },
       type: "education",
       issuerAddress: testIssuerAddress,
-      issuerName: testIssuerName
+      walletId: testWalletId
     };
 
     const sizeBefore = getDbSizeKB();

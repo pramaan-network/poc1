@@ -1,11 +1,11 @@
 const yaml = require("js-yaml");
-const { execPromise } = require("../core/executor");
+const { execPromise, cli } = require("../core/executor");
 
 exports.getStats = async () => {
   const [docs, issuers, validators] = await Promise.all([
-    execPromise("pramaand query docreg query-documents"),
-    execPromise("pramaand query issuer issuers"),
-    execPromise("pramaand query validatorreg validators"),
+    execPromise(cli("query docreg query-documents")),
+    execPromise(cli("query issuer issuers")),
+    execPromise(cli("query validatorreg validators")),
   ]);
 
   return {

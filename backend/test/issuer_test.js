@@ -31,7 +31,7 @@ log({ type: "ISSUER_CREATE_ERROR", error: err.message });
 }
 
 // 🔐 STEP 2 — LOGIN
-async function login(name, passphrase) {
+async function login(walletId, passphrase) {
 const start = now();
 
 try {
@@ -40,7 +40,7 @@ method: "POST",
 headers: {
 "Content-Type": "application/json"
 },
-body: JSON.stringify({ name, passphrase })
+body: JSON.stringify({ walletId, passphrase })
 });
 
 
@@ -133,7 +133,7 @@ year: 2026,
 grade: "A"
 },
 type: "education",
-issuerName: session.name,
+walletId: session.walletId,
 issuerAddress: session.address
 };
 
@@ -172,7 +172,7 @@ const created = await createIssuer();
 if (!created) return;
 
 // Login
-const session = await login(created.name, created.passphrase);
+const session = await login(created.walletId, created.passphrase);
 if (!session) return;
 
 // Fetch issuer context

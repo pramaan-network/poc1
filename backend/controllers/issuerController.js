@@ -16,10 +16,6 @@ exports.login = async (req, res) => {
   res.json(await service.loginIssuer(req.body));
 };
 
-exports.add = async (req, res) => {
-  res.json(await service.addIssuer(req.body));
-};
-
 exports.getProfile = async (req, res) => {
   const result = await service.getSingleIssuerDetails(req.params.address);
   res.json(result);
